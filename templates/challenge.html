@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ c.title }} — Opération Aurore{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('index') }}" class="back">◂ Retour aux dossiers</a></p>
+
+<article class="panel file {% if solved %}done{% endif %}">
+  <div class="file-head">
+    <span class="num big">{{ "%02d"|format(c.id) }}</span>
+    <div>
+      <span class="pill">{{ c.category }}</span>
+      <h1>{{ c.title }}</h1>
+      <p class="meta">{{ c.difficulty }} · {{ c.points }} pts · Outils : {{ c.tools }}{% if blood %} · 🩸 first blood : {{ blood }}{% endif %}</p>
+    </div>
+    <span class="stamp">{% if solved %}DÉCHIFFRÉ{% elif not unlocked %}SCELLÉ{% else %}CONFIDENTIEL{% endif %}</span>
+  </div>
+
+  {% if not unlocked %}
+    <p class="story typewrite">Le coffre refuse toute connexion. Il manque encore des fragments de clé dans ton carnet.</p>
+    <div class="slots">
+      {% for frag in collected %}
+        <div class="slot {% if frag %}got{% endif %}"><span class="slot-n">{{ "%02d"|format(loop.index) }}</span><span class="slot-v">{{ frag if frag else "▒▒▒▒▒▒" }}</span></div>
+        {% if not loop.last %}<span class="dash">-</span>{% endif %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="story typewrite">{{ c.story }}</p>
+
+    {% if c.requires %}
+      <div class="slots">
+        {% for frag in collected %}
+          <div class="slot got"><span class="slot-n">{{ "%02d"|format(loop.index) }}</span><span class="slot-v">{{ frag }}</span></div>
+          {% if not loop.last %}<span class="dash">-</span>{% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <p><a class="btn" href="{{ url_for('download', filename=c.file) }}">⬇ Récupérer la pièce à conviction ({{ c.file }})</a></p>
+
+    <details class="hint">
+      <summary>Ouvrir l'indice du lutin</summary>
+      <p>{{ c.hint }}</p>
+    </details>
+
+    {% if solved %}
+      <div class="decrypted">
+        <p class="ok">✓ Épreuve validée par ton équipe.</p>
+        {% if fragment %}<p>Fragment de clé : <code class="frag">{{ fragment }}</code></p>{% endif %}
+        <pre class="lore">{{ c.lore }}</pre>
+      </div>
+    {% elif team %}
+      <form method="post" action="{{ url_for('submit', challenge_id=c.id) }}" class="flagform">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label for="flag" class="prompt">root@pole-nord:~#</label>
+        <input id="flag" name="flag" placeholder="NOEL{...}" required autocomplete="off" spellcheck="false" maxlength="200">
+        <button>Valider</button>
+      </form>
+    {% else %}
+      <p class="muted"><a href="{{ url_for('team_page') }}">Rejoins une équipe</a> pour soumettre un flag.</p>
+    {% endif %}
+  {% endif %}
+</article>
+{% endblock %}

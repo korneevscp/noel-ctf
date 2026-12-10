@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Dashboard orga — Opération Aurore{% endblock %}
+{% block body %}
+<div class="panel-head">
+  <h1>Poste de commandement</h1>
+  <form method="post" action="{{ url_for('orga_logout') }}">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="ghost">Déconnexion</button>
+  </form>
+</div>
+
+{% if missing %}
+  <div class="flash error">Flags non configurés pour les épreuves {{ missing|join(', ') }} : définis CTF_SECRETS ou place secrets.json (voir README).</div>
+{% endif %}
+
+<div class="stats">
+  <div class="panel"><span class="meta">Équipes</span><b>{{ teams }}</b></div>
+  <div class="panel"><span class="meta">Flags validés</span><b>{{ total }}</b></div>
+  <div class="panel"><span class="meta">Épreuves</span><b>{{ challenges|length }}</b></div>
+</div>
+
+<section class="panel">
+  <h2>Progression par équipe</h2>
+  {% if board %}
+    <div class="matrix-wrap">
+      <table class="matrix">
+        <thead>
+          <tr>
+            <th>Équipe</th>
+            {% for c in challenges %}<th title="{{ c.title }}">{{ "%02d"|format(c.id) if not c.hidden else "🥚" }}</th>{% endfor %}
+            <th>Points</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in board %}
+            {% set got = solved_map.get(r.team|lower, []) %}
+            <tr>
+              <td>{{ r.team }}</td>
+              {% for c in challenges %}
+                <td class="cell {% if c.id in got %}yes{% endif %}">{% if c.id in got %}{% if finders[c.id][0].team|lower == r.team|lower %}🩸{% else %}✓{% endif %}{% else %}·{% endif %}</td>
+              {% endfor %}
+              <td><b>{{ r.points or 0 }}</b></td>
+              <td>
+                <form method="post" action="{{ url_for('orga_delete_team') }}" class="confirm" data-confirm="Supprimer l'équipe {{ r.team }} et ses points ?">
+                  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                  <input type="hidden" name="team" value="{{ r.team }}">
+                  <button class="danger small">Supprimer</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">Pas encore de soumission.</p>
+  {% endif %}
+</section>
+
+<h2 class="section-title">Épreuves — flags, solutions, équipes</h2>
+
+{% for c in challenges %}
+  {% set found = finders.get(c.id, []) %}
+  <details class="panel orga-chal" {% if loop.first %}open{% endif %}>
+    <summary>
+      <span class="num">{{ "%02d"|format(c.id) }}</span>
+      <span class="orga-title">{{ c.title }}</span>
+      <span class="pill">{{ c.category }}</span>
+      <span class="meta">{{ c.points }} pts</span>
+      <span class="count {% if found %}some{% endif %}">{{ found|length }} équipe{{ "s" if found|length > 1 }}</span>
+    </summary>
+
+    <div class="orga-grid">
+      <div>
+        <p class="label">Flag</p>
+        <code class="flagcode">{{ flags.get(c.id, '— non configuré —') }}</code>
+
+        {% if fragments.get(c.id) %}
+          <p class="label">Fragment donné</p>
+          <code class="frag">{{ fragments[c.id] }}</code>
+        {% endif %}
+
+        <p class="label">Comment le trouver</p>
+        {% if solutions.get(c.id) %}
+          <ol class="steps">
+            {% for step in solutions[c.id] %}<li>{{ step }}</li>{% endfor %}
+          </ol>
+        {% else %}
+          <p class="muted small">Solution non renseignée : relance orga/build_challenges.py.</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <p class="label">Trouvé par</p>
+        {% if found %}
+          <ol class="finders">
+            {% for f in found %}
+              <li class="{% if f.first %}first{% endif %}"><span>{% if f.first %}🩸 {% endif %}{{ f.team }}</span><span class="meta">{{ f.at }}</span></li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p class="muted small">Personne pour l'instant.</p>
+        {% endif %}
+      </div>
+    </div>
+  </details>
+{% endfor %}
+{% endblock %}

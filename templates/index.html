@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block bodyclass %}home{% endblock %}
+{% block body %}
+
+<div id="boot" class="boot" hidden>
+  <pre id="boot-text"></pre>
+  <button type="button" id="boot-skip" class="ghost">Passer ▸</button>
+</div>
+
+<section class="hero">
+  <p class="kicker">TRANSMISSION INTERCEPTÉE · 24 DÉC · 23:12</p>
+  <h1 class="glitch" data-text="L'atelier est tombé.">L'atelier est tombé.</h1>
+  <p class="lead typewrite">Le groupe KRAMPUS a pris le contrôle du réseau du Pôle Nord et chiffré le coffre des cadeaux. Avant d'être déconnectés, les lutins ont caché cinq fragments de la clé dans des fichiers anodins. Retrouve-les, reconstitue la clé, ouvre le coffre avant minuit.</p>
+  {% if not team %}
+    <a class="btn big" href="{{ url_for('team_page') }}">Rejoindre l'opération ▸</a>
+  {% endif %}
+</section>
+
+<section class="carnet panel">
+  <div class="panel-head">
+    <h2>Carnet de bord</h2>
+    <span class="muted">{{ fragments|selectattr(1)|list|length }}/{{ fragments|length }} fragments</span>
+  </div>
+  <div class="slots">
+    {% for cid, frag in fragments %}
+      <div class="slot {% if frag %}got{% endif %}">
+        <span class="slot-n">{{ "%02d"|format(cid) }}</span>
+        <span class="slot-v">{{ frag if frag else "▒▒▒▒▒▒" }}</span>
+      </div>
+      {% if not loop.last %}<span class="dash">-</span>{% endif %}
+    {% endfor %}
+  </div>
+  {% if not team %}<p class="muted small">Rejoins une équipe pour commencer à remplir ton carnet.</p>{% endif %}
+</section>
+
+<div class="layout">
+  <section>
+    <h2 class="section-title">Dossiers</h2>
+    <div class="grid">
+      {% for c in challenges %}
+        {% set done = c.id in solved %}
+        {% set open_ = unlocked[c.id] %}
+        <a class="dossier {% if done %}done{% endif %} {% if not open_ %}locked{% endif %} {% if c.requires %}final{% endif %}" href="{{ url_for('challenge', slug=c.slug) }}">
+          <div class="dossier-top">
+            <span class="num">{{ "%02d"|format(c.id) }}</span>
+            <span class="pill">{{ c.category }}</span>
+          </div>
+          <h3>{{ c.title if open_ else "████████ ████" }}</h3>
+          <p class="meta">{{ c.difficulty }} · {{ c.points }} pts{% if bloods.get(c.id) %} · 🩸 {{ bloods[c.id] }}{% endif %}</p>
+          <p class="story">{{ c.story if open_ else "Scellé. Réunis les cinq fragments pour accéder au coffre." }}</p>
+          <span class="state">{% if done %}✓ DÉCHIFFRÉ{% elif not open_ %}🔒 SCELLÉ{% else %}OUVRIR ▸{% endif %}</span>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="panel">
+      <div class="panel-head"><h2>Top 10</h2><a class="small" href="{{ url_for('scoreboard') }}">tout ▸</a></div>
+      <ol class="board" id="mini-board">
+        {% for r in board %}
+          <li class="{% if team and r.team|lower == team|lower %}me{% endif %}"><span>{{ r.team }}</span><b>{{ r.points or 0 }}</b></li>
+        {% else %}
+          <li class="muted">Aucune équipe classée.</li>
+        {% endfor %}
+      </ol>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Radio du Pôle</h2><span class="blink small">● live</span></div>
+      <ul class="feed" id="feed"><li class="muted">En attente de transmissions…</li></ul>
+    </div>
+  </aside>
+</div>
+{% endblock %}

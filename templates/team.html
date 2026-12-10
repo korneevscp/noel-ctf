@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Équipe — Opération Aurore{% endblock %}
+{% block body %}
+<section class="hero small">
+  <p class="kicker">ENRÔLEMENT</p>
+  <h1>Identifie ton unité</h1>
+  <p class="lead">Chaque équipe a un mot de passe : partage-le uniquement avec tes coéquipiers pour qu'ils rejoignent la même progression.</p>
+</section>
+
+{% if team %}
+  <div class="panel narrow">
+    <p>Tu opères actuellement pour <b>{{ team }}</b>.</p>
+    <form method="post" action="{{ url_for('team_leave') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="ghost">Quitter l'équipe</button>
+    </form>
+  </div>
+{% endif %}
+
+<div class="two">
+  <form class="panel" method="post" action="{{ url_for('team_create') }}">
+    <h2>Créer une équipe</h2>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="c-team">Nom d'équipe</label>
+    <input id="c-team" name="team" maxlength="24" minlength="2" required autocomplete="off">
+    <label for="c-pw">Mot de passe d'équipe</label>
+    <input id="c-pw" type="password" name="password" minlength="6" required autocomplete="new-password">
+    <button>Créer ▸</button>
+  </form>
+
+  <form class="panel" method="post" action="{{ url_for('team_join') }}">
+    <h2>Rejoindre une équipe</h2>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="j-team">Nom d'équipe</label>
+    <input id="j-team" name="team" maxlength="24" required autocomplete="off">
+    <label for="j-pw">Mot de passe d'équipe</label>
+    <input id="j-pw" type="password" name="password" required autocomplete="current-password">
+    <button>Rejoindre ▸</button>
+  </form>
+</div>
+{% endblock %}

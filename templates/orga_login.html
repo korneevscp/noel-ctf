@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Connexion orga — Opération Aurore{% endblock %}
+{% block body %}
+<form class="panel narrow" method="post">
+  <h1>Poste de commandement</h1>
+  <p class="muted">Réservé à l'équipe d'organisation.</p>
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <label for="u">Identifiant</label>
+  <input id="u" name="username" required autocomplete="username">
+  <label for="p">Mot de passe</label>
+  <input id="p" type="password" name="password" required autocomplete="current-password">
+  <button>Se connecter</button>
+</form>
+{% endblock %}

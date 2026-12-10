@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Classement — Opération Aurore{% endblock %}
+{% block body %}
+<section class="hero small">
+  <p class="kicker">TABLEAU DES OPÉRATEURS</p>
+  <h1>Classement</h1>
+</section>
+
+<section class="panel">
+  {% if board %}
+    <table class="score">
+      <thead><tr><th>#</th><th>Équipe</th><th>Épreuves</th><th>Points</th></tr></thead>
+      <tbody>
+        {% for r in board %}
+          <tr class="{% if loop.index <= 3 %}podium p{{ loop.index }}{% endif %} {% if team and r.team|lower == team|lower %}me{% endif %}">
+            <td>{{ loop.index }}</td>
+            <td>{{ r.team }}</td>
+            <td>{{ r.solved }}</td>
+            <td><b>{{ r.points or 0 }}</b></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">Aucune équipe classée pour le moment.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>First bloods 🩸</h2>
+  <ul class="bloods">
+    {% for c in challenges %}
+      <li><span>{{ "%02d"|format(c.id) }} · {{ c.title }}</span><b>{{ bloods.get(c.id, "—") }}</b></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

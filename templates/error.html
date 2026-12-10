@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} — Opération Aurore{% endblock %}
+{% block body %}
+<section class="hero small">
+  <p class="kicker">ERREUR {{ code }}</p>
+  <h1 class="glitch" data-text="Signal perdu.">Signal perdu.</h1>
+  <p class="lead">{{ msg }}</p>
+  <a class="btn" href="{{ url_for('index') }}">◂ Retour à l'atelier</a>
+</section>
+{% endblock %}
