@@ -7,6 +7,15 @@
   <p class="lead">Chaque équipe a un mot de passe : partage-le uniquement avec tes coéquipiers pour qu'ils rejoignent la même progression.</p>
 </section>
 
+<div class="panel rules">
+  <h2>Règles de l'opération</h2>
+  <ul>
+    <li>Interdit : IA générative (ChatGPT, Claude, Gemini, Copilot…) pour analyser les fichiers ou trouver les flags. Le CTF sert à apprendre les outils.</li>
+    <li>Interdit : partager des flags ou des fragments entre équipes.</li>
+    <li>Le système surveille les comportements anormaux. L'orga peut expulser ou bannir une équipe à tout moment, points compris.</li>
+  </ul>
+</div>
+
 {% if team %}
   <div class="panel narrow">
     <p>Tu opères actuellement pour <b>{{ team }}</b>.</p>
@@ -25,6 +34,7 @@
     <input id="c-team" name="team" maxlength="24" minlength="2" required autocomplete="off">
     <label for="c-pw">Mot de passe d'équipe</label>
     <input id="c-pw" type="password" name="password" minlength="6" required autocomplete="new-password">
+    <label class="check"><input type="checkbox" name="rules" required> J'accepte les règles, sans IA</label>
     <button>Créer ▸</button>
   </form>
 

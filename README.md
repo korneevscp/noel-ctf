@@ -64,7 +64,7 @@ Joueurs : http://127.0.0.1:8000 · Orga : http://127.0.0.1:8000/orga
 
 | Variable | Rôle |
 |---|---|
-| `ORGA_USERNAME` / `ORGA_PASSWORD` | Compte orga (obligatoire, sinon `/orga` refuse tout) |
+| `ORGA_USERNAME` / `ORGA_PASSWORD` | Compte orga. **12 caractères minimum**, sinon `/orga` refuse toute connexion |
 | `CTF_SECRETS` | Contenu JSON de `secrets.json` sur une ligne (pratique sur un hébergeur) |
 | `CTF_SECRETS_FILE` | Ou chemin vers `secrets.json` |
 | `FLASK_SECRET_KEY` | Optionnel : sinon généré et stocké dans `DATA_DIR/secret_key` |
@@ -120,7 +120,51 @@ docker run -d -p 8000:8000 -v ctfdata:/data \
 
 Sur **Render gratuit**, le disque est éphémère : le classement est effacé à chaque mise en veille (15 min sans trafic) ou redéploiement. OK pour une démo, pas pour une vraie soirée. Prends un plan avec disque persistant monté sur `DATA_DIR`, ou les options A/B.
 
+## Lien GitHub (`ton-pseudo.github.io/noel-ctf`)
+
+GitHub Pages ne peut héberger que des pages statiques : impossible d'y garder une base de données ou d'expulser une équipe. Le CTF tourne donc sur PythonAnywhere (option B, base permanente), et GitHub Pages sert de **lien d'entrée** qui redirige vers le serveur :
+
+1. Dans `docs/index.html`, remplace les 2 `TONPSEUDO` par ton pseudo PythonAnywhere, puis commit et push.
+2. Sur GitHub : **Settings → Pages → Source : Deploy from a branch → `main` / `/docs` → Save**.
+3. Au bout d'une minute environ, `https://ton-pseudo-github.github.io/noel-ctf/` redirige vers le CTF.
+
+## Base de données permanente
+
+- La base SQLite vit dans `instance/ctf.sqlite3`. Elle n'est jamais effacée par un redémarrage sur ton PC ou sur PythonAnywhere.
+- Une mise à jour (`git pull`) ne la touche pas : `instance/` est ignoré par Git.
+- Le bouton **⬇ Sauvegarde de la base** du dashboard orga télécharge une copie à chaud. Pour restaurer : remplace `instance/ctf.sqlite3` par la copie.
+
+## Indices (orga uniquement)
+
+Les joueurs ne voient **aucun indice** sur le site. Les indices sont dans `orga/secrets.json` (clé `hints`, privée) et s'affichent seulement dans `/orga`, par paliers : **Léger** puis **Fort**, puis la solution complète. Les orgas les donnent à l'oral aux équipes bloquées. Tu peux ajouter autant de paliers que tu veux par épreuve.
+
+## Modération (dashboard `/orga`)
+
+- **Expulser** : supprime l'équipe et ses points, déconnecte ses membres. Elle peut se réinscrire.
+- **Bannir** : pareil, et le nom est interdit à la réinscription. **Débannir** est disponible dans la liste des bannis.
+- Toutes les équipes inscrites apparaissent, même à 0 point.
+
+## Contre-mesures anti-IA
+
+| Mesure | Ce que ça fait | Fiabilité |
+|---|---|---|
+| Règles + case à cocher | Inscription impossible sans accepter « pas d'IA » | Dissuasif |
+| Pièges invisibles | Chaque page d'épreuve contient un texte invisible à l'écran, adressé aux IA, qui donne un **faux flag**. Il est embarqué quand le joueur copie-colle la page dans une IA, ou quand une IA lit la page. | Très fiable |
+| Pots de miel | Soumettre un faux flag affiche un banal « Flag incorrect » au joueur, mais crée une alerte 🤖 côté orga | Quasi-certain |
+| Résolution trop rapide | Alerte si l'épreuve est validée trop vite après le téléchargement du fichier (45 s / 2 min / 3 min selon la difficulté) | Indice |
+| Validation sans téléchargement | Alerte si l'équipe valide une épreuve sans jamais avoir téléchargé le fichier (flag récupéré ailleurs) | Indice |
+
+Les faux flags sont dans `orga/secrets.json` (clé `honeypots`), générés automatiquement s'ils manquent. Aucune mesure n'empêche à 100 % un joueur qui donne lui-même les fichiers à une IA sans copier la page : la surveillance sert à repérer, et l'orga tranche.
+
 ## Notes sécurité
+
+Audit anti-triche (40 tests automatisés, `pytest -q`) :
+
+- Dépendances : versions minimales corrigées, aucune CVE connue (`pip-audit -r requirements.txt`).
+- Session d'équipe liée à un jeton secret : un membre expulsé ne peut pas récupérer une équipe recréée sous le même nom, et un cookie forgé est rejeté.
+- Session orga liée au mot de passe : changer `ORGA_PASSWORD` déconnecte toutes les sessions orga.
+- Compteurs anti-bruteforce atomiques (pas de contournement par requêtes parallèles), limites par IP **et** par équipe ciblée.
+- En mode tunnel (`TRUST_PROXY=1`), l'IP vue par l'app vient d'un en-tête que le client peut falsifier : la limite par IP de `/orga` devient contournable. C'est pour ça que le mot de passe orga de 12+ caractères est obligatoire : il reste incassable par force brute.
 
 - Équipes protégées par mot de passe (plus de vol d'équipe en tapant son nom).
 - CSRF sur tous les formulaires, CSP sans inline, cookies `HttpOnly` + `SameSite=Lax`.

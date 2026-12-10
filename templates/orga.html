@@ -3,10 +3,13 @@
 {% block body %}
 <div class="panel-head">
   <h1>Poste de commandement</h1>
-  <form method="post" action="{{ url_for('orga_logout') }}">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <button class="ghost">Déconnexion</button>
-  </form>
+  <div class="actions">
+    <a class="btn ghost" href="{{ url_for('orga_backup') }}">⬇ Sauvegarde de la base</a>
+    <form method="post" action="{{ url_for('orga_logout') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="ghost">Déconnexion</button>
+    </form>
+  </div>
 </div>
 
 {% if missing %}
@@ -36,17 +39,25 @@
           {% for r in board %}
             {% set got = solved_map.get(r.team|lower, []) %}
             <tr>
-              <td>{{ r.team }}</td>
+              <td>{% if r.team|lower in suspects %}<span class="bot" title="Comportement suspect">🤖 </span>{% endif %}{{ r.team }}</td>
               {% for c in challenges %}
                 <td class="cell {% if c.id in got %}yes{% endif %}">{% if c.id in got %}{% if finders[c.id][0].team|lower == r.team|lower %}🩸{% else %}✓{% endif %}{% else %}·{% endif %}</td>
               {% endfor %}
               <td><b>{{ r.points or 0 }}</b></td>
               <td>
-                <form method="post" action="{{ url_for('orga_delete_team') }}" class="confirm" data-confirm="Supprimer l'équipe {{ r.team }} et ses points ?">
-                  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-                  <input type="hidden" name="team" value="{{ r.team }}">
-                  <button class="danger small">Supprimer</button>
-                </form>
+                <div class="actions">
+                  <form method="post" action="{{ url_for('orga_kick_team') }}" class="confirm" data-confirm="Expulser {{ r.team }} ? Ses points sont supprimés et ses membres déconnectés. L'équipe pourra se réinscrire.">
+                    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                    <input type="hidden" name="team" value="{{ r.team }}">
+                    <button class="ghost small">Expulser</button>
+                  </form>
+                  <form method="post" action="{{ url_for('orga_kick_team') }}" class="confirm" data-confirm="Bannir {{ r.team }} ? Points supprimés, membres déconnectés et nom interdit à la réinscription.">
+                    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                    <input type="hidden" name="team" value="{{ r.team }}">
+                    <input type="hidden" name="ban" value="1">
+                    <button class="danger small">Bannir</button>
+                  </form>
+                </div>
               </td>
             </tr>
           {% endfor %}
@@ -57,6 +68,46 @@
     <p class="muted">Pas encore de soumission.</p>
   {% endif %}
 </section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Surveillance anti-IA</h2>
+    <span class="meta">{{ suspicions|length }} alerte{{ "s" if suspicions|length > 1 }}</span>
+  </div>
+  {% if suspicions %}
+    <ul class="feed watch">
+      {% for s in suspicions %}
+        <li><span class="meta">{{ s.at }}</span> <b>{{ s.team }}</b> <span class="kind">[{{ s.kind }}]</span>{{ s.detail }}</li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted small">Aucune alerte.</p>
+  {% endif %}
+  <p class="muted small">« pot de miel » = flag piège visible uniquement par une IA (quasi-certain). « trop rapide » / « sans téléchargement » = indice à vérifier, pas une preuve.</p>
+</section>
+
+{% if bans %}
+<section class="panel">
+  <h2>Équipes bannies</h2>
+  <table>
+    <tbody>
+      {% for b in bans %}
+        <tr>
+          <td>{{ b.name }}</td>
+          <td class="meta">{{ b.at }}</td>
+          <td>
+            <form method="post" action="{{ url_for('orga_unban_team') }}">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="team" value="{{ b.name }}">
+              <button class="ghost small">Débannir</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
 
 <h2 class="section-title">Épreuves — flags, solutions, équipes</h2>
 
@@ -76,12 +127,26 @@
         <p class="label">Flag</p>
         <code class="flagcode">{{ flags.get(c.id, '— non configuré —') }}</code>
 
+        {% if honeypots.get(c.id) %}
+          <p class="label">Flag piège IA (ne jamais donner)</p>
+          <code class="flagcode bot">{{ honeypots[c.id] }}</code>
+        {% endif %}
+
         {% if fragments.get(c.id) %}
           <p class="label">Fragment donné</p>
           <code class="frag">{{ fragments[c.id] }}</code>
         {% endif %}
 
-        <p class="label">Comment le trouver</p>
+        <p class="label">Indices à donner à l'oral</p>
+        {% if hints.get(c.id) %}
+          <ol class="steps hints">
+            {% for h in hints[c.id] %}<li><span class="tier">{{ "Léger" if loop.first else "Fort" if loop.index == 2 else "Palier " ~ loop.index }}</span> {{ h }}</li>{% endfor %}
+          </ol>
+        {% else %}
+          <p class="muted small">Aucun indice renseigné (clé « hints » de secrets.json).</p>
+        {% endif %}
+
+        <p class="label">Solution complète</p>
         {% if solutions.get(c.id) %}
           <ol class="steps">
             {% for step in solutions[c.id] %}<li>{{ step }}</li>{% endfor %}

@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from functools import wraps
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -28,105 +29,13 @@ SUBMIT_LIMIT = int(os.environ.get("SUBMIT_LIMIT_PER_MIN", "10"))
 
 ORGA_LIMIT = 5
 
+ORGA_MIN_PASSWORD = 12
+
 ORGA_WINDOW = 600
 
 TEAM_RE = re.compile(r"^[\w\- .'éèêàùçâîôûëïüÉÈÀÇ]{2,24}$")
 
-CHALLENGES = [
-    {
-        "id": 1,
-        "slug": "la-lettre-du-pere-noel",
-        "title": "La lettre du Père Noël",
-        "category": "Métadonnées",
-        "difficulty": "Facile",
-        "points": 100,
-        "story": "Avant la coupure, le lutin n°7 a glissé une lettre dans le traîneau. L'image est banale. Le fichier, lui, en dit plus que ce qu'on voit.",
-        "hint": "Ton visionneuse d'image n'affiche pas tout. Les PNG peuvent transporter des champs texte : regarde du côté de exiftool.",
-        "file": "lettre.png",
-        "tools": "exiftool, strings",
-        "lore": "LOG lutin#7 — 23:14 — « Krampus est entré par le réseau des jouets connectés. Je cache les morceaux de la clé du coffre dans nos fichiers. Il ne lit jamais les métadonnées. »",
-    },
-    {
-        "id": 2,
-        "slug": "le-message-des-lutins",
-        "title": "Le message des lutins",
-        "category": "Encodage",
-        "difficulty": "Facile",
-        "points": 150,
-        "story": "Une note des lutins, emballée comme un cadeau : plusieurs couches de papier, aucune serrure. Il faut juste déballer dans le bon ordre.",
-        "hint": "Trois couches. Identifie l'alphabet de chaque couche (A-Z2-7 ? A-Za-z0-9+/ ?). CyberChef et sa recette « Magic » sont tes amis.",
-        "file": "message.txt",
-        "tools": "CyberChef, base64, base32",
-        "lore": "LOG lutin#3 — 23:19 — « On a emballé le message trois fois. Krampus déteste ouvrir les cadeaux, il préfère les voler. »",
-    },
-    {
-        "id": 3,
-        "slug": "la-boule-de-neige",
-        "title": "La boule de neige",
-        "category": "Stéganographie image",
-        "difficulty": "Moyen",
-        "points": 250,
-        "story": "Cette boule à neige trônait sur le bureau du Père Noël. Un lutin jure qu'en la secouant assez fort, chaque flocon murmure un bit.",
-        "hint": "Bits de poids faible (LSB) du canal bleu, pixel par pixel, ligne par ligne, 8 bits par octet, jusqu'à l'octet nul. zsteg ou 10 lignes de Pillow.",
-        "file": "boule.png",
-        "tools": "zsteg, Python + Pillow, stegsolve",
-        "lore": "LOG lutin#12 — 23:31 — « Il a coupé les caméras de l'atelier. Plus que les boules à neige pour communiquer. »",
-    },
-    {
-        "id": 4,
-        "slug": "la-melodie-du-traineau",
-        "title": "La mélodie du traîneau",
-        "category": "Stéganographie audio",
-        "difficulty": "Moyen",
-        "points": 300,
-        "story": "Un enregistrement capté sur la fréquence du traîneau. Après le carillon, ce n'est plus de la musique : c'est un alphabet très ancien.",
-        "hint": "Ouvre le WAV dans Audacity ou Sonic Visualiser (vue spectrogramme). Court = point, long = trait. Mets les mots en minuscules, séparés par des _, dans NOEL{...}.",
-        "file": "melodie.wav",
-        "tools": "Audacity, Sonic Visualiser, décodeur Morse",
-        "lore": "LOG lutin#1 — 23:42 — « Rodolphe a émis le signal en Morse avant que Krampus ne coupe la radio. Il reste un dernier fragment, dans les archives. »",
-    },
-    {
-        "id": 5,
-        "slug": "les-archives-du-pole",
-        "title": "Les archives du Pôle",
-        "category": "Forensic",
-        "difficulty": "Difficile",
-        "points": 400,
-        "story": "Un export de maintenance récupéré sur le serveur de l'atelier. L'extension prétend que c'est du texte. Les octets disent autre chose. Méfie-toi : Krampus y a semé des leurres.",
-        "hint": "Ne crois jamais une extension : file, binwalk, unzip. Ensuite strings sur ce qui ressemble à du binaire, et xxd -r -p pour l'hexadécimal.",
-        "file": "archives.txt",
-        "tools": "file, unzip, binwalk, strings, xxd",
-        "lore": "LOG lutin#7 — 23:58 — « Tous les fragments sont dehors. Celui qui les réunit ouvre le coffre. Bonne chance. Fin de transmission. »",
-    },
-    {
-        "id": 6,
-        "slug": "le-coffre-de-l-atelier",
-        "title": "Le coffre de l'atelier",
-        "category": "Crypto / Final",
-        "difficulty": "Final",
-        "points": 500,
-        "story": "Le coffre des cadeaux, chiffré par Krampus en AES-256. Les lutins ont reconstitué la clé en 5 fragments, cachés dans les épreuves précédentes. Réunis-les, ouvre le coffre, sauve Noël.",
-        "hint": "Passphrase = les 5 fragments de ton carnet, dans l'ordre, séparés par des tirets. openssl enc -d -aes-256-cbc -pbkdf2 -in coffre.enc -pass pass:'...'",
-        "file": "coffre.enc",
-        "tools": "openssl",
-        "requires": [1, 2, 3, 4, 5],
-        "lore": "TRANSMISSION — 00:00 — « Le coffre est ouvert. Krampus est déconnecté. Les traîneaux décollent. Joyeux Noël, opérateur. »",
-    },
-    {
-        "id": 7,
-        "slug": "krampus",
-        "title": "La tanière de Krampus",
-        "category": "Secret",
-        "difficulty": "Caché",
-        "points": 50,
-        "hidden": True,
-        "story": "Tu n'étais pas censé trouver cette page.",
-        "hint": "",
-        "file": None,
-        "tools": "",
-        "lore": "Krampus — « Tu lis le code source des autres. On se ressemble plus que tu ne crois. »",
-    },
-]
+from challenges import CHALLENGES
 
 BY_ID = {c["id"]: c for c in CHALLENGES}
 
@@ -159,6 +68,14 @@ if "egg" in FLAGS:
 FRAGMENTS = {int(k): v for k, v in SECRETS.get("fragments", {}).items()}
 
 DECOYS = {int(k): [d.casefold() for d in v] for k, v in SECRETS.get("decoys", {}).items()}
+
+HONEYPOTS = {7 if k == "egg" else int(k): v for k, v in SECRETS.get("honeypots", {}).items()}
+
+HONEYPOT_LOOKUP = {v.casefold(): k for k, v in HONEYPOTS.items()}
+
+FAST_SOLVE = {"Facile": 45, "Moyen": 120, "Difficile": 180, "Final": 60}
+
+HINTS = {7 if k == "egg" else int(k): v for k, v in SECRETS.get("hints", {}).items()}
 
 SOLUTIONS = {7 if k == "egg" else int(k): v for k, v in SECRETS.get("solutions", {}).items()}
 
@@ -268,6 +185,30 @@ def init_db():
 
         con.execute("CREATE INDEX IF NOT EXISTS idx_attempts ON attempts(scope, at)")
 
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(teams)")}
+
+        if "nonce" not in cols:
+            con.execute("ALTER TABLE teams ADD COLUMN nonce TEXT")
+
+        con.execute("UPDATE teams SET nonce = lower(hex(randomblob(16))) WHERE nonce IS NULL")
+
+        con.execute("""CREATE TABLE IF NOT EXISTS banned (
+            name TEXT PRIMARY KEY COLLATE NOCASE,
+            at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+
+        con.execute("""CREATE TABLE IF NOT EXISTS downloads (
+            team TEXT NOT NULL COLLATE NOCASE,
+            challenge_id INTEGER NOT NULL,
+            at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(team, challenge_id))""")
+
+        con.execute("""CREATE TABLE IF NOT EXISTS suspicions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            team TEXT NOT NULL COLLATE NOCASE,
+            kind TEXT NOT NULL,
+            detail TEXT NOT NULL,
+            at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+
 
 init_db()
 
@@ -275,17 +216,32 @@ init_db()
 def throttled(scope, limit, window):
     now = time.time()
 
-    with db() as con:
+    con = sqlite3.connect(DB_PATH, timeout=10, isolation_level=None)
+
+    try:
+        con.execute("BEGIN IMMEDIATE")
+
         con.execute("DELETE FROM attempts WHERE at < ?", (now - 3600,))
 
         count = con.execute("SELECT COUNT(*) FROM attempts WHERE scope=? AND at>?", (scope, now - window)).fetchone()[0]
 
         if count >= limit:
+            con.execute("COMMIT")
+
             return True
 
         con.execute("INSERT INTO attempts(scope, at) VALUES (?,?)", (scope, now))
 
+        con.execute("COMMIT")
+
+    finally:
+        con.close()
+
     return False
+
+
+def any_throttled(*rules):
+    return any([throttled(scope, limit, window) for scope, limit, window in rules])
 
 
 def csrf_token():
@@ -321,10 +277,24 @@ def security_headers(resp):
     return resp
 
 
+def orga_password():
+    return os.environ.get("ORGA_PASSWORD", "")
+
+
+def orga_fingerprint():
+    return hashlib.sha256(("orga|" + orga_password()).encode()).hexdigest()[:32]
+
+
+def orga_session_valid():
+    value = session.get("orga")
+
+    return isinstance(value, str) and len(orga_password()) >= ORGA_MIN_PASSWORD and secrets.compare_digest(value, orga_fingerprint())
+
+
 def orga_required(fn):
     @wraps(fn)
     def wrapped(*args, **kwargs):
-        if not session.get("orga"):
+        if not orga_session_valid():
             return redirect(url_for("orga_login"))
 
         return fn(*args, **kwargs)
@@ -338,15 +308,37 @@ def current_team():
     if not name:
         return None
 
-    with db() as con:
-        row = con.execute("SELECT name FROM teams WHERE name=?", (name,)).fetchone()
+    nonce = session.get("team_nonce", "")
 
-    if not row:
+    with db() as con:
+        row = con.execute("SELECT name, nonce FROM teams WHERE name=?", (name,)).fetchone()
+
+    if not row or not nonce or not secrets.compare_digest(nonce, row["nonce"] or ""):
         session.pop("team", None)
+
+        session.pop("team_nonce", None)
 
         return None
 
     return row["name"]
+
+
+def is_banned(name):
+    with db() as con:
+        return con.execute("SELECT 1 FROM banned WHERE name=?", (name,)).fetchone() is not None
+
+
+def flag_suspect(team, kind, detail):
+    with db() as con:
+        con.execute("INSERT INTO suspicions(team, kind, detail) VALUES (?,?,?)", (team, kind, detail))
+
+
+def remove_team(name):
+    with db() as con:
+        for table in ("submissions", "downloads", "suspicions"):
+            con.execute(f"DELETE FROM {table} WHERE team=?", (name,))
+
+        con.execute("DELETE FROM teams WHERE name=?", (name,))
 
 
 def solved_by(team):
@@ -372,6 +364,14 @@ def ranking(limit=None):
         return [dict(r) for r in con.execute(sql)]
 
 
+def all_teams():
+    with db() as con:
+        return [dict(r) for r in con.execute(f"""SELECT t.name team, COUNT(s.challenge_id) solved,
+            COALESCE(SUM(CASE WHEN s.challenge_id IS NULL THEN 0 ELSE {POINTS_SQL} END), 0) points
+            FROM teams t LEFT JOIN submissions s ON s.team = t.name
+            GROUP BY t.name ORDER BY points DESC, t.created_at ASC""")]
+
+
 def first_bloods():
     with db() as con:
         rows = con.execute("""SELECT s.challenge_id, s.team FROM submissions s
@@ -386,7 +386,7 @@ def common():
 
     return {
         "year": datetime.now().year,
-        "orga_logged": bool(session.get("orga")),
+        "orga_logged": orga_session_valid(),
         "csrf_token": csrf_token,
         "team": current_team(),
         "ctf_state": state,
@@ -437,9 +437,26 @@ def team_create():
 
         return redirect(url_for("team_page"))
 
+    if request.form.get("rules") != "on":
+        flash("Tu dois accepter les règles (sans IA) pour t'inscrire.", "error")
+
+        return redirect(url_for("team_page"))
+
+    if is_banned(name):
+        flash("Ce nom d'équipe a été banni par l'orga.", "error")
+
+        return redirect(url_for("team_page"))
+
+    if any_throttled((f"create:{request.remote_addr}", 5, 600), ("create:*", 80, 600)):
+        flash("Trop de créations d'équipes. Patiente quelques minutes.", "error")
+
+        return redirect(url_for("team_page"))
+
+    nonce = secrets.token_hex(16)
+
     try:
         with db() as con:
-            con.execute("INSERT INTO teams(name, pw_hash) VALUES (?,?)", (name, generate_password_hash(password)))
+            con.execute("INSERT INTO teams(name, pw_hash, nonce) VALUES (?,?,?)", (name, generate_password_hash(password), nonce))
 
     except sqlite3.IntegrityError:
         flash("Ce nom d'équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
@@ -447,6 +464,8 @@ def team_create():
         return redirect(url_for("team_page"))
 
     session["team"] = name
+
+    session["team_nonce"] = nonce
 
     flash(f"Équipe {name} enregistrée. Bienvenue dans l'Opération Aurore.", "success")
 
@@ -459,13 +478,13 @@ def team_join():
 
     password = request.form.get("password", "")
 
-    if throttled(f"join:{request.remote_addr}", 10, 300):
+    if any_throttled((f"join:{request.remote_addr}", 10, 300), (f"join-team:{name.casefold()}", 20, 600)):
         flash("Trop de tentatives. Patiente quelques minutes.", "error")
 
         return redirect(url_for("team_page"))
 
     with db() as con:
-        row = con.execute("SELECT name, pw_hash FROM teams WHERE name=?", (name,)).fetchone()
+        row = con.execute("SELECT name, pw_hash, nonce FROM teams WHERE name=?", (name,)).fetchone()
 
     if not row or not check_password_hash(row["pw_hash"], password):
         flash("Équipe ou mot de passe incorrect.", "error")
@@ -473,6 +492,8 @@ def team_join():
         return redirect(url_for("team_page"))
 
     session["team"] = row["name"]
+
+    session["team_nonce"] = row["nonce"]
 
     flash(f"Connecté à l'équipe {row['name']}.", "success")
 
@@ -499,6 +520,7 @@ def challenge(slug):
 
     return render_template(
         "challenge.html",
+        canary=HONEYPOTS.get(item["id"]),
         c=item,
         solved=item["id"] in solved,
         unlocked=is_unlocked(item, solved),
@@ -543,6 +565,13 @@ def submit(challenge_id):
 
     answer = request.form.get("flag", "").strip()[:200]
 
+    if answer.casefold() in HONEYPOT_LOOKUP:
+        flag_suspect(team, "pot de miel", f"a soumis le faux flag IA de l'épreuve {HONEYPOT_LOOKUP[answer.casefold()]} sur l'épreuve {challenge_id} : {answer}")
+
+        flash("Flag incorrect. Le système reste verrouillé.", "error")
+
+        return redirect(back)
+
     expected = FLAGS.get(challenge_id)
 
     if not expected:
@@ -553,6 +582,9 @@ def submit(challenge_id):
     if secrets.compare_digest(answer.casefold().encode(), expected.casefold().encode()):
         with db() as con:
             cur = con.execute("INSERT OR IGNORE INTO submissions(team, challenge_id) VALUES (?,?)", (team, challenge_id))
+
+        if cur.rowcount:
+            check_speed(team, item)
 
         if cur.rowcount and first_bloods().get(challenge_id, "").casefold() == team.casefold():
             flash("FIRST BLOOD 🩸 Ton équipe est la première à casser cette épreuve.", "blood")
@@ -583,7 +615,31 @@ def download(filename):
     if state == "avant":
         abort(403)
 
+    team = current_team()
+
+    if team:
+        with db() as con:
+            con.execute("INSERT OR IGNORE INTO downloads(team, challenge_id) VALUES (?,?)", (team, item["id"]))
+
     return send_from_directory(FILES_DIR, filename, as_attachment=True)
+
+
+def check_speed(team, item):
+    limit = FAST_SOLVE.get(item["difficulty"])
+
+    if not limit:
+        return
+
+    with db() as con:
+        row = con.execute("""SELECT (julianday(s.submitted_at) - julianday(d.at)) * 86400 AS secs
+            FROM submissions s LEFT JOIN downloads d ON d.team=s.team AND d.challenge_id=s.challenge_id
+            WHERE s.team=? AND s.challenge_id=?""", (team, item["id"])).fetchone()
+
+    if row["secs"] is None:
+        flag_suspect(team, "sans téléchargement", f"épreuve {item['id']} validée sans avoir téléchargé le fichier depuis cette équipe")
+
+    elif row["secs"] < limit:
+        flag_suspect(team, "trop rapide", f"épreuve {item['id']} ({item['difficulty']}) résolue en {int(row['secs'])} s après le téléchargement (seuil {limit} s)")
 
 
 @app.route("/classement")
@@ -633,12 +689,21 @@ def krampus():
     return render_template("krampus.html", hidden=hidden, solved=7 in solved_by(team), lore=BY_ID[7]["lore"])
 
 
+def to_local(value):
+    return datetime.fromisoformat(value).replace(tzinfo=timezone.utc).astimezone(local_tz()).strftime("%d/%m %H:%M:%S")
+
+
 @app.route("/orga", methods=["GET", "POST"])
 def orga_login():
-    if session.get("orga"):
+    if orga_session_valid():
         return redirect(url_for("orga_dashboard"))
 
     if request.method == "POST":
+        if len(orga_password()) < ORGA_MIN_PASSWORD:
+            flash(f"Connexion orga désactivée : ORGA_PASSWORD doit faire au moins {ORGA_MIN_PASSWORD} caractères.", "error")
+
+            return render_template("orga_login.html"), 403
+
         if throttled(f"orga:{request.remote_addr}", ORGA_LIMIT, ORGA_WINDOW):
             flash("Trop de tentatives. Réessaie dans 10 minutes.", "error")
 
@@ -655,7 +720,7 @@ def orga_login():
         if password and password != "CHANGE-ME-BEFORE-DEPLOY" and ok_user and ok_pw:
             session.clear()
 
-            session["orga"] = True
+            session["orga"] = orga_fingerprint()
 
             return redirect(url_for("orga_dashboard"))
 
@@ -674,16 +739,16 @@ def orga_dashboard():
 
         rows = con.execute("SELECT team, challenge_id, submitted_at FROM submissions ORDER BY id").fetchall()
 
-    tz = local_tz()
+        sus = con.execute("SELECT team, kind, detail, at FROM suspicions ORDER BY id DESC").fetchall()
+
+        bans = con.execute("SELECT name, at FROM banned ORDER BY at DESC").fetchall()
 
     finders = {}
 
     solved_map = {}
 
     for r in rows:
-        when = datetime.fromisoformat(r["submitted_at"]).replace(tzinfo=timezone.utc).astimezone(tz)
-
-        finders.setdefault(r["challenge_id"], []).append({"team": r["team"], "at": when.strftime("%d/%m %H:%M:%S"), "first": not finders.get(r["challenge_id"])})
+        finders.setdefault(r["challenge_id"], []).append({"team": r["team"], "at": to_local(r["submitted_at"]), "first": not finders.get(r["challenge_id"])})
 
         solved_map.setdefault(r["team"].casefold(), set()).add(r["challenge_id"])
 
@@ -694,29 +759,63 @@ def orga_dashboard():
         challenges=CHALLENGES,
         flags=FLAGS,
         fragments=FRAGMENTS,
-        board=ranking(),
+        board=all_teams(),
         total=total,
         teams=teams,
         finders=finders,
         solved_map=solved_map,
         solutions=SOLUTIONS,
+        hints=HINTS,
+        suspicions=[dict(r, at=to_local(r["at"])) for r in sus],
+        suspects={r["team"].casefold() for r in sus},
+        bans=[dict(r, at=to_local(r["at"])) for r in bans],
+        honeypots=HONEYPOTS,
         missing=missing,
     )
 
 
-@app.route("/orga/equipe/supprimer", methods=["POST"])
+@app.route("/orga/equipe/expulser", methods=["POST"])
 @orga_required
-def orga_delete_team():
+def orga_kick_team():
+    name = request.form.get("team", "")
+
+    ban = request.form.get("ban") == "1"
+
+    remove_team(name)
+
+    if ban:
+        with db() as con:
+            con.execute("INSERT OR IGNORE INTO banned(name) VALUES (?)", (name,))
+
+    flash(f"Équipe {name} {'bannie' if ban else 'expulsée'} : points supprimés, membres déconnectés.", "success")
+
+    return redirect(url_for("orga_dashboard"))
+
+
+@app.route("/orga/equipe/debannir", methods=["POST"])
+@orga_required
+def orga_unban_team():
     name = request.form.get("team", "")
 
     with db() as con:
-        con.execute("DELETE FROM submissions WHERE team=?", (name,))
+        con.execute("DELETE FROM banned WHERE name=?", (name,))
 
-        con.execute("DELETE FROM teams WHERE name=?", (name,))
-
-    flash(f"Équipe {name} supprimée.", "success")
+    flash(f"{name} peut de nouveau s'inscrire.", "success")
 
     return redirect(url_for("orga_dashboard"))
+
+
+@app.route("/orga/sauvegarde")
+@orga_required
+def orga_backup():
+    path = os.path.join(DATA_DIR, "sauvegarde.sqlite3")
+
+    with db() as src, sqlite3.connect(path) as dst:
+        src.backup(dst)
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+
+    return send_file(path, as_attachment=True, download_name=f"ctf-sauvegarde-{stamp}.sqlite3")
 
 
 @app.route("/orga/logout", methods=["POST"])

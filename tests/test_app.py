@@ -13,6 +13,8 @@ TEST_SECRETS = {
     "fragments": {"1": "a", "2": "b", "3": "c", "4": "d", "5": "e"},
     "decoys": {"5": ["NOEL{leurre}"]},
     "solutions": {"1": ["exiftool lettre.png"], "egg": ["robots.txt puis /krampus"]},
+    "honeypots": {"1": "NOEL{piege_ia_un}", "5": "NOEL{piege_ia_cinq}"},
+    "hints": {"1": ["indice leger secret", "indice fort secret"]},
 }
 
 
@@ -56,7 +58,7 @@ def csrf(client, path="/equipe"):
 
 
 def create_team(client, name="Lutins", pw="motdepasse"):
-    return client.post("/equipe/creer", data={"team": name, "password": pw, "csrf": csrf(client)}, follow_redirects=True)
+    return client.post("/equipe/creer", data={"team": name, "password": pw, "rules": "on", "csrf": csrf(client)}, follow_redirects=True)
 
 
 def submit(client, cid, flag):
@@ -93,7 +95,7 @@ def test_security_headers(client):
 
 
 def test_csrf_required(client):
-    r = client.post("/equipe/creer", data={"team": "Hack", "password": "123456"})
+    r = client.post("/equipe/creer", data={"team": "Hack", "password": "123456", "rules": "on"})
 
     assert r.status_code == 400
 
@@ -216,6 +218,111 @@ def test_orga_requires_login(client):
     assert client.get("/orga/dashboard").status_code == 302
 
 
+def orga_client(app_mod):
+    orga = app_mod.app.test_client()
+
+    orga.post("/orga", data={"username": "orga-ctf", "password": "S3cret-orga!", "csrf": csrf(orga, "/orga")})
+
+    return orga
+
+
+def test_rules_must_be_accepted(client):
+    r = client.post("/equipe/creer", data={"team": "Sans", "password": "motdepasse", "csrf": csrf(client)}, follow_redirects=True)
+
+    assert "accepter les règles" in r.get_data(as_text=True)
+
+
+def test_canary_in_challenge_page(client):
+    html = client.get("/challenge/la-lettre-du-pere-noel").get_data(as_text=True)
+
+    assert html.count("NOEL{piege_ia_un}") == 2
+
+    assert 'class="ai-canary"' in html
+
+
+def test_honeypot_is_stealthy_and_logged(client, app_mod):
+    create_team(client, name="Robots")
+
+    html = submit(client, 1, "NOEL{piege_ia_un}")
+
+    assert "Flag incorrect" in html
+
+    dash = orga_client(app_mod).get("/orga/dashboard").get_data(as_text=True)
+
+    assert "pot de miel" in dash and "🤖" in dash
+
+
+def test_fast_and_no_download_solves_flagged(client, app_mod):
+    create_team(client, name="Eclair")
+
+    client.get("/files/lettre.png")
+
+    submit(client, 1, "NOEL{un}")
+
+    submit(client, 2, "NOEL{deux}")
+
+    dash = orga_client(app_mod).get("/orga/dashboard").get_data(as_text=True)
+
+    assert "trop rapide" in dash
+
+    assert "sans téléchargement" in dash
+
+
+def test_kick_logs_out_and_allows_return(client, app_mod):
+    create_team(client, name="Kicked")
+
+    submit(client, 1, "NOEL{un}")
+
+    orga = orga_client(app_mod)
+
+    orga.post("/orga/equipe/expulser", data={"team": "Kicked", "csrf": csrf(orga, "/orga/dashboard")})
+
+    assert "⛄ Kicked" not in client.get("/").get_data(as_text=True)
+
+    assert client.get("/api/feed").get_json()["ranking"] == []
+
+    assert "enregistrée" in create_team(app_mod.app.test_client(), name="Kicked").get_data(as_text=True)
+
+
+def test_ban_blocks_reregistration(client, app_mod):
+    create_team(client, name="Bannis")
+
+    orga = orga_client(app_mod)
+
+    orga.post("/orga/equipe/expulser", data={"team": "Bannis", "ban": "1", "csrf": csrf(orga, "/orga/dashboard")})
+
+    assert "banni" in create_team(app_mod.app.test_client(), name="bannis").get_data(as_text=True)
+
+    orga.post("/orga/equipe/debannir", data={"team": "Bannis", "csrf": csrf(orga, "/orga/dashboard")})
+
+    assert "enregistrée" in create_team(app_mod.app.test_client(), name="Bannis").get_data(as_text=True)
+
+
+def test_backup_download(app_mod):
+    r = orga_client(app_mod).get("/orga/sauvegarde")
+
+    assert r.status_code == 200 and r.data[:15] == b"SQLite format 3"
+
+
+def test_kick_requires_orga(client):
+    r = client.post("/orga/equipe/expulser", data={"team": "x", "csrf": csrf(client)})
+
+    assert r.status_code == 302
+
+
+def test_hints_only_for_orga(client, app_mod):
+    for c in app_mod.CHALLENGES:
+        assert "hint" not in c and "tools" not in c
+
+    html = client.get("/challenge/la-lettre-du-pere-noel").get_data(as_text=True)
+
+    assert "indice leger secret" not in html and "Indice" not in html
+
+    dash = orga_client(app_mod).get("/orga/dashboard").get_data(as_text=True)
+
+    assert "indice leger secret" in dash and "indice fort secret" in dash
+
+
 def test_orga_login_and_lockout(client, app_mod):
     for _ in range(app_mod.ORGA_LIMIT):
         client.post("/orga", data={"username": "orga-ctf", "password": "nope", "csrf": csrf(client, "/orga")})
@@ -275,3 +382,117 @@ def test_orga_dashboard_shows_solutions_and_finders(client, app_mod):
     assert "2 équipes" in html
 
     assert html.index("🩸 Rennes") < html.index("Lutins</span>")
+
+
+def test_stale_session_cannot_hijack_recreated_team(client, app_mod):
+    create_team(client, name="Cible")
+
+    orga = orga_client(app_mod)
+
+    orga.post("/orga/equipe/expulser", data={"team": "Cible", "csrf": csrf(orga, "/orga/dashboard")})
+
+    newcomer = app_mod.app.test_client()
+
+    create_team(newcomer, name="Cible", pw="autremotdepasse")
+
+    submit(newcomer, 1, "NOEL{un}")
+
+    html = client.get("/").get_data(as_text=True)
+
+    assert "⛄ Cible" not in html
+
+    assert "Crée ou rejoins une équipe" in submit(client, 2, "NOEL{deux}")
+
+
+def test_forged_team_cookie_rejected(client, app_mod):
+    create_team(app_mod.app.test_client(), name="Victime")
+
+    with client.session_transaction() as sess:
+        sess["team"] = "Victime"
+
+        sess["team_nonce"] = "0" * 32
+
+    assert "⛄ Victime" not in client.get("/").get_data(as_text=True)
+
+
+def test_orga_refuses_weak_password(client, monkeypatch):
+    monkeypatch.setenv("ORGA_PASSWORD", "korneev")
+
+    r = client.post("/orga", data={"username": "orga-ctf", "password": "korneev", "csrf": csrf(client, "/orga")})
+
+    assert r.status_code == 403
+
+    assert client.get("/orga/dashboard").status_code == 302
+
+
+def test_orga_session_dies_when_password_changes(app_mod, monkeypatch):
+    orga = orga_client(app_mod)
+
+    assert orga.get("/orga/dashboard").status_code == 200
+
+    monkeypatch.setenv("ORGA_PASSWORD", "Nouveau-mdp-2026!")
+
+    assert orga.get("/orga/dashboard").status_code == 302
+
+
+def test_forged_orga_cookie_rejected(client):
+    with client.session_transaction() as sess:
+        sess["orga"] = True
+
+    assert client.get("/orga/dashboard").status_code == 302
+
+
+def test_team_creation_throttled(app_mod):
+    c = app_mod.app.test_client()
+
+    for i in range(5):
+        create_team(c, name=f"Spam{i}")
+
+    assert "Trop de créations" in create_team(c, name="Spam9").get_data(as_text=True)
+
+
+def test_join_bruteforce_limited_per_team(app_mod):
+    create_team(app_mod.app.test_client(), name="Forteresse")
+
+    blocked = False
+
+    for i in range(25):
+        c = app_mod.app.test_client()
+
+        r = c.post("/equipe/rejoindre", data={"team": "Forteresse", "password": f"essai{i}", "csrf": csrf(c)}, environ_base={"REMOTE_ADDR": f"10.0.0.{i}"}, follow_redirects=True)
+
+        blocked = blocked or "Trop de tentatives" in r.get_data(as_text=True)
+
+    assert blocked
+
+
+def test_throttle_holds_under_concurrency(app_mod):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        results = list(pool.map(lambda _: app_mod.throttled("race", 5, 60), range(40)))
+
+    assert results.count(False) == 5
+
+
+def test_score_cannot_be_farmed_twice(client):
+    create_team(client, name="Farm")
+
+    submit(client, 1, "NOEL{un}")
+
+    submit(client, 1, "NOEL{un}")
+
+    assert client.get("/api/feed").get_json()["ranking"][0]["points"] == 100
+
+
+def test_final_cannot_be_forced_by_post(client):
+    create_team(client, name="Force")
+
+    assert "scellé" in submit(client, 6, "NOEL{final}")
+
+    assert client.get("/api/feed").get_json()["ranking"] == []
+
+
+def test_no_secret_reachable_over_http(client):
+    for path in ("/static/../orga/secrets.json", "/orga/secrets.json", "/instance/ctf.sqlite3", "/files/..%2Forga%2Fsecrets.json", "/static/%2e%2e/app.py", "/challenge_files/lettre.png"):
+        assert client.get(path).status_code in (302, 404), path
