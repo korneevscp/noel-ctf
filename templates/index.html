@@ -43,7 +43,6 @@
         <a class="dossier {% if done %}done{% endif %} {% if not open_ %}locked{% endif %} {% if c.requires %}final{% endif %}" href="{{ url_for('challenge', slug=c.slug) }}">
           <div class="dossier-top">
             <span class="num">{{ "%02d"|format(c.id) }}</span>
-            <span class="pill">{{ c.category }}</span>
           </div>
           <h3>{{ c.title if open_ else "████████ ████" }}</h3>
           <p class="meta">{{ c.difficulty }} · {{ c.points }} pts{% if bloods.get(c.id) %} · 🩸 {{ bloods[c.id] }}{% endif %}</p>
