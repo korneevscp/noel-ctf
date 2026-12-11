@@ -554,7 +554,7 @@ def submit(challenge_id):
         return redirect(url_for("team_page"))
 
     if not is_unlocked(item, solved_by(team)):
-        flash("Ce coffre reste scellé tant que les 5 fragments ne sont pas réunis.", "error")
+        flash("Ce coffre reste scellé tant que tous les fragments ne sont pas réunis.", "error")
 
         return redirect(back)
 

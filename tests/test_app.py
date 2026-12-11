@@ -9,8 +9,8 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 TEST_SECRETS = {
-    "flags": {"1": "NOEL{un}", "2": "NOEL{deux}", "3": "NOEL{trois}", "4": "NOEL{quatre}", "5": "NOEL{cinq}", "6": "NOEL{final}", "egg": "NOEL{oeuf}"},
-    "fragments": {"1": "a", "2": "b", "3": "c", "4": "d", "5": "e"},
+    "flags": {"1": "NOEL{un}", "2": "NOEL{deux}", "3": "NOEL{trois}", "4": "NOEL{quatre}", "5": "NOEL{cinq}", "6": "NOEL{final}", "egg": "NOEL{oeuf}", **{str(i): f"NOEL{{f{i}}}" for i in range(8, 16)}},
+    "fragments": {"1": "a", "2": "b", "3": "c", "4": "d", "5": "e", **{str(i): f"g{i}" for i in range(8, 16)}},
     "decoys": {"5": ["NOEL{leurre}"]},
     "solutions": {"1": ["exiftool lettre.png"], "egg": ["robots.txt puis /krampus"]},
     "honeypots": {"1": "NOEL{piege_ia_un}", "5": "NOEL{piege_ia_cinq}"},
@@ -156,11 +156,16 @@ def test_final_locked_until_all_fragments(client):
     for cid, flag in ((1, "NOEL{un}"), (2, "NOEL{deux}"), (3, "NOEL{trois}"), (4, "NOEL{quatre}"), (5, "NOEL{cinq}")):
         submit(client, cid, flag)
 
+    assert "scellé" in submit(client, 6, "NOEL{final}")
+
+    for cid in range(8, 16):
+        submit(client, cid, f"NOEL{{f{cid}}}")
+
     assert "Flag accepté" in submit(client, 6, "NOEL{final}")
 
     board = client.get("/api/feed").get_json()["ranking"]
 
-    assert board[0]["points"] == 100 + 150 + 250 + 300 + 400 + 500
+    assert board[0]["points"] == 100 + 150 + 250 + 300 + 400 + 500 + 150 + 200 + 250 + 250 + 300 + 300 + 350 + 350
 
 
 def test_rate_limit(client, app_mod, monkeypatch):

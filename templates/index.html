@@ -10,7 +10,7 @@
 <section class="hero">
   <p class="kicker">TRANSMISSION INTERCEPTÉE · 24 DÉC · 23:12</p>
   <h1 class="glitch" data-text="L'atelier est tombé.">L'atelier est tombé.</h1>
-  <p class="lead typewrite">Le groupe KRAMPUS a pris le contrôle du réseau du Pôle Nord et chiffré le coffre des cadeaux. Avant d'être déconnectés, les lutins ont caché cinq fragments de la clé dans des fichiers anodins. Retrouve-les, reconstitue la clé, ouvre le coffre avant minuit.</p>
+  <p class="lead typewrite">Le groupe KRAMPUS a pris le contrôle du réseau du Pôle Nord et chiffré le coffre des cadeaux. Avant d'être déconnectés, les lutins ont caché treize fragments de la clé dans des fichiers anodins. Retrouve-les, reconstitue la clé, ouvre le coffre avant minuit.</p>
   {% if not team %}
     <a class="btn big" href="{{ url_for('team_page') }}">Rejoindre l'opération ▸</a>
   {% endif %}
@@ -47,7 +47,7 @@
           </div>
           <h3>{{ c.title if open_ else "████████ ████" }}</h3>
           <p class="meta">{{ c.difficulty }} · {{ c.points }} pts{% if bloods.get(c.id) %} · 🩸 {{ bloods[c.id] }}{% endif %}</p>
-          <p class="story">{{ c.story if open_ else "Scellé. Réunis les cinq fragments pour accéder au coffre." }}</p>
+          <p class="story">{{ c.story if open_ else "Scellé. Réunis les treize fragments pour accéder au coffre." }}</p>
           <span class="state">{% if done %}✓ DÉCHIFFRÉ{% elif not open_ %}🔒 SCELLÉ{% else %}OUVRIR ▸{% endif %}</span>
         </a>
       {% endfor %}
