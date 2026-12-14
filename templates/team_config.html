@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Configuration du groupe — Opération Aurore{% endblock %}
+{% block body %}
+<section class="hero small">
+  <p class="kicker">CONSOLE DU GROUPE</p>
+  <h1>Configuration</h1>
+  <p class="lead">Seul le créateur de l'équipe peut modifier ces paramètres et gérer les membres.</p>
+</section>
+<form class="panel narrow" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <h2>Identité du groupe</h2>
+  <label for="team-name">Nom de l'équipe</label>
+  <input id="team-name" name="team" value="{{ team }}" maxlength="24" minlength="2" required>
+  <button>Enregistrer ▸</button>
+</form>
+<section class="panel">
+  <div class="panel-head"><h2>Membres</h2><span class="muted">{{ members|length }} membre(s)</span></div>
+  <ul class="feed">
+  {% for member in members %}
+    <li class="member-row">
+      <span><b>{{ member.pseudo }}</b> {% if member.role == "owner" %}<span class="muted">· Créateur</span>{% endif %}</span>
+      {% if member.role != "owner" %}
+      <form method="post" action="{{ url_for('team_member_remove', member_id=member.id) }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <button class="ghost">Retirer</button>
+      </form>
+      {% endif %}
+    </li>
+  {% else %}<li class="muted">Aucun membre.</li>{% endfor %}
+  </ul>
+</section>
+{% endblock %}
