@@ -47,6 +47,8 @@ Le coffre (06) reste **scellé** tant que l'équipe n'a pas validé les épreuve
 
 ## Fonctionnalités
 
+Configuration du groupe réservée à son créateur, pseudonymes individuels des membres et historique partagé des flags avec le pseudo du joueur qui les a validés.
+
 Logo d'équipe uploadé à la création, vérifié par VirusTotal (affiché au classement, dans le top 10 et dans l'en-tête), intro terminal animée, neige et aurore, carnet de fragments, coffre final scellé, leurres avec message dédié, first blood 🩸, radio live (toasts des résolutions), compte à rebours, sons WebAudio (bouton ♪), équipes protégées par mot de passe, CSRF, anti-bruteforce, CSP stricte, dashboard orga, contre-mesures anti-IA.
 
 ## Structure du repo
