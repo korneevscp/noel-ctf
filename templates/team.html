@@ -18,7 +18,14 @@
 
 {% if team %}
   <div class="panel narrow">
-    <p>Tu opères actuellement pour <b>{{ team }}</b>.</p>
+    <p>Tu opères actuellement pour <b>{{ team }}</b> sous le pseudo <b>{{ member_pseudo() }}</b>.</p>
+    <p class="small"><a href="{{ url_for('team_history') }}">Voir les flags trouvés par le groupe ▸</a> · {% if team_owner() %}<a href="{{ url_for('team_config') }}">Configurer le groupe ▸</a>{% endif %}</p>
+    <form method="post" action="{{ url_for('team_pseudo_update') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label for="my-pseudo">Mon pseudo</label>
+      <input id="my-pseudo" name="pseudo" value="{{ member_pseudo() }}" minlength="2" maxlength="20" required>
+      <button class="ghost">Modifier mon pseudo</button>
+    </form>
     <form method="post" action="{{ url_for('team_leave') }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
       <button class="ghost">Quitter l'équipe</button>
@@ -48,6 +55,8 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label for="c-team">Nom d'équipe</label>
     <input id="c-team" name="team" maxlength="24" minlength="2" required autocomplete="off">
+    <label for="c-pseudo">Ton pseudo dans le groupe</label>
+    <input id="c-pseudo" name="pseudo" maxlength="20" minlength="2" required autocomplete="off" placeholder="Ex. Korneev">
     <label for="c-logo">Logo de l'équipe (optionnel)</label>
     <input id="c-logo" type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp">
     <p class="muted small">PNG, JPEG, GIF ou WebP, 256 Ko max. Le fichier est vérifié par VirusTotal, puis redimensionné en 128×128. Il s'affiche au classement une fois validé.</p>
@@ -62,6 +71,8 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label for="j-team">Nom d'équipe</label>
     <input id="j-team" name="team" maxlength="24" required autocomplete="off">
+    <label for="j-pseudo">Ton pseudo dans le groupe</label>
+    <input id="j-pseudo" name="pseudo" maxlength="20" minlength="2" required autocomplete="off" placeholder="Ex. Korneev">
     <label for="j-pw">Mot de passe d'équipe</label>
     <input id="j-pw" type="password" name="password" required autocomplete="current-password">
     <button>Rejoindre ▸</button>
