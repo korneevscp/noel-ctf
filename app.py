@@ -365,10 +365,22 @@ def current_team():
 
     if not row or not nonce or not secrets.compare_digest(nonce, row["nonce"] or ""):
         session.pop("team", None)
-
         session.pop("team_nonce", None)
-
+        session.pop("member_id", None)
         return None
+
+    member_id = session.get("member_id")
+    if member_id:
+        with db() as con:
+            member = con.execute(
+                "SELECT 1 FROM team_members WHERE id=? AND team=?",
+                (member_id, row["name"]),
+            ).fetchone()
+        if not member:
+            session.pop("team", None)
+            session.pop("team_nonce", None)
+            session.pop("member_id", None)
+            return None
 
     return row["name"]
 
@@ -977,7 +989,7 @@ def team_member_remove(member_id):
 @app.route("/equipe/historique")
 def team_history():
     team = current_team()
-    if not team:
+    if not team or not current_member():
         return redirect(url_for("team_page"))
     with db() as con:
         rows = con.execute(
