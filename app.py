@@ -1040,7 +1040,7 @@ def submit(challenge_id):
     team = current_team()
 
     if not team or not current_member():
-        flash("Rejoins ton équipe avec un pseudo pour soumettre un flag.", "error")
+        flash("Crée ou rejoins une équipe avec un pseudo pour soumettre un flag.", "error")
         return redirect(url_for("team_page"))
 
     if not is_unlocked(item, solved_by(team)):
