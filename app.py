@@ -771,6 +771,7 @@ def orga_dashboard():
         bans=[dict(r, at=to_local(r["at"])) for r in bans],
         honeypots=HONEYPOTS,
         missing=missing,
+        fast_solve=FAST_SOLVE,
     )
 
 

@@ -119,11 +119,15 @@
       <span class="orga-title">{{ c.title }}</span>
       <span class="pill">{{ c.category }}</span>
       <span class="meta">{{ c.points }} pts</span>
+      <span class="meta" title="Temps normal de résolution">⏱ {{ c.normal_min[0] }}–{{ c.normal_min[1] }} min</span>
       <span class="count {% if found %}some{% endif %}">{{ found|length }} équipe{{ "s" if found|length > 1 }}</span>
     </summary>
 
     <div class="orga-grid">
       <div>
+        <p class="label">Temps normal</p>
+        <p class="small">{{ c.normal_min[0] }} à {{ c.normal_min[1] }} min{% if fast_solve.get(c.difficulty) %} · alerte « trop rapide » sous {{ (fast_solve[c.difficulty] // 60) ~ " min" if fast_solve[c.difficulty] >= 120 else fast_solve[c.difficulty] ~ " s" }}{% endif %}</p>
+
         <p class="label">Flag</p>
         <code class="flagcode">{{ flags.get(c.id, '— non configuré —') }}</code>
 
