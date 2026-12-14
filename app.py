@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from functools import wraps
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, PngImagePlugin
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -107,6 +107,54 @@ FAST_SOLVE = {"Facile": 45, "Moyen": 120, "Difficile": 180, "Final": 60}
 HINTS = {7 if k == "egg" else int(k): v for k, v in SECRETS.get("hints", {}).items()}
 
 SOLUTIONS = {7 if k == "egg" else int(k): v for k, v in SECRETS.get("solutions", {}).items()}
+
+
+def prepare_letter_challenge():
+    """Replace the accidental plaintext flag in lettre.png with a short metadata puzzle."""
+    flag = FLAGS.get(1)
+    path = os.path.join(FILES_DIR, "lettre.png")
+    if not flag or not os.path.isfile(path):
+        return
+
+    try:
+        with Image.open(path) as source:
+            if source.info.get("AuroreMetadataVersion") == "2":
+                return
+            image = source.copy().convert("RGBA")
+
+        # Three numbered fragments are shuffled across metadata fields.
+        # Each value is Base64 of its fragment written backwards.
+        size = (len(flag) + 2) // 3
+        parts = [flag[i:i + size] for i in range(0, len(flag), size)]
+        while len(parts) < 3:
+            parts.append("")
+        fields = [
+            ("Author", 3, parts[2]),
+            ("Title", 1, parts[0]),
+            ("Description", 2, parts[1]),
+        ]
+
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text("Author", f"Lutin #7 | 03 | {base64.b64encode(parts[2][::-1].encode()).decode()}")
+        metadata.add_text("Title", f"Inventaire du traîneau | 01 | {base64.b64encode(parts[0][::-1].encode()).decode()}")
+        metadata.add_text("Description", f"Note de maintenance | 02 | {base64.b64encode(parts[1][::-1].encode()).decode()}")
+        metadata.add_text(
+            "Comment",
+            "Trois champs contiennent chacun un morceau. "
+            "Utilise les nombres pour retrouver l'ordre, décode chaque morceau en Base64, "
+            "puis remets les caractères de chaque morceau dans le bon sens."
+        )
+        metadata.add_text("Copyright", "Atelier du Pôle Nord — inventaire 3301")
+        metadata.add_text("Software", "AuroreMetadataVersion=2")
+
+        temporary = path + ".tmp"
+        image.save(temporary, format="PNG", pnginfo=metadata, optimize=True)
+        os.replace(temporary, path)
+    except Exception:
+        logging.exception("Impossible de préparer les métadonnées de lettre.png")
+
+
+prepare_letter_challenge()
 
 TZ_NAME = os.environ.get("CTF_TZ", "Europe/Paris")
 
