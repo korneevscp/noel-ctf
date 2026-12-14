@@ -791,26 +791,72 @@ def team_create():
         return redirect(url_for("team_page"))
 
     nonce = secrets.token_hex(16)
+    requested_pseudo = request.form.get("pseudo", "").strip()
+    if not valid_pseudo(requested_pseudo):
+        requested_pseudo = ""
 
+    # Création et premier membre dans une seule transaction. Si une ancienne
+    # tentative a créé l'équipe sans son propriétaire, on répare cette équipe
+    # après vérification de son mot de passe.
     try:
         with db() as con:
-            con.execute("INSERT INTO teams(name, pw_hash, nonce) VALUES (?,?,?)", (name, generate_password_hash(password), nonce))
+            existing = con.execute(
+                "SELECT name, pw_hash, nonce FROM teams WHERE name=?",
+                (name,)
+            ).fetchone()
+
+            if existing:
+                if not check_password_hash(existing["pw_hash"], password):
+                    flash("Ce nom d'équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
+                    return redirect(url_for("team_page"))
+
+                owner = con.execute(
+                    "SELECT id FROM team_members WHERE team=? AND role='owner' LIMIT 1",
+                    (name,)
+                ).fetchone()
+                if owner:
+                    flash("Cette équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
+                    return redirect(url_for("team_page"))
+
+                nonce = existing["nonce"]
+                flash("Ancienne création incomplète réparée : propriétaire ajouté.", "success")
+            else:
+                con.execute(
+                    "INSERT INTO teams(name, pw_hash, nonce) VALUES (?,?,?)",
+                    (name, generate_password_hash(password), nonce)
+                )
+
+            pseudo = requested_pseudo
+            if not pseudo or con.execute(
+                "SELECT 1 FROM team_members WHERE team=? AND pseudo=?",
+                (name, pseudo)
+            ).fetchone():
+                pseudo = ""
+
+            # Un pseudo résiduel peut subsister après une ancienne création
+            # interrompue ; générer un pseudo libre au lieu de faire planter Flask.
+            for _ in range(10):
+                candidate = pseudo or ("Lutin-" + secrets.token_hex(3))
+                try:
+                    cur = con.execute(
+                        "INSERT INTO team_members(team, pseudo, role) VALUES (?,?, 'owner')",
+                        (name, candidate)
+                    )
+                    member_id = cur.lastrowid
+                    pseudo = candidate
+                    break
+                except sqlite3.IntegrityError:
+                    pseudo = ""
+            else:
+                raise RuntimeError("Impossible de générer un pseudo unique pour le propriétaire.")
 
     except sqlite3.IntegrityError:
-        flash("Ce nom d'équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
-
+        flash("Impossible de créer cette équipe : vérifie son nom et réessaie.", "error")
         return redirect(url_for("team_page"))
 
     session["team"] = name
-
     session["team_nonce"] = nonce
-
-    pseudo = request.form.get("pseudo", "").strip() or ("Lutin-" + secrets.token_hex(2))
-    if not valid_pseudo(pseudo):
-        pseudo = "Lutin-" + secrets.token_hex(2)
-    with db() as con:
-        con.execute("INSERT INTO team_members(team, pseudo, role) VALUES (?,?, 'owner')", (name, pseudo))
-        session["member_id"] = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    session["member_id"] = member_id
 
     if logo:
         store_logo(name, logo)
