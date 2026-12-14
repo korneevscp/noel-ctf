@@ -591,6 +591,12 @@ def scan_logo(name, token):
 
     status, detail = vt_scan(original)
 
+    # Une erreur réseau, une clé API absente ou un délai dépassé ne signifie
+    # pas que le logo est malveillant : on conserve le PNG assaini et la source
+    # en attente pour permettre une nouvelle analyse au prochain démarrage.
+    if status == "error":
+        return
+
     with db() as con:
         cur = con.execute("UPDATE teams SET logo_status=? WHERE name=? AND logo_file=? AND logo_status='pending'", (status, name, token))
 
@@ -603,14 +609,14 @@ def scan_logo(name, token):
     except OSError:
         pass
 
-    if status != "clean":
+    # Seul un verdict explicitement négatif retire le logo.
+    if status == "rejected":
         try:
             os.remove(os.path.join(LOGO_DIR, token))
 
         except OSError:
             pass
 
-    if status == "rejected":
         flag_suspect(name, "logo refusé", f"logo rejeté par VirusTotal : {detail}")
 
 
