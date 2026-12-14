@@ -416,7 +416,7 @@ def valid_pseudo(value):
 
 
 def with_logo(row):
-    clean = row.get("logo_status") == "clean" and row.get("logo_file")
+    clean = row.get("logo_status") in ("clean", "pending") and row.get("logo_file")
 
     row["logo_url"] = f"/logo/{row['logo_file']}" if clean else ""
 
@@ -809,7 +809,7 @@ def team_create():
     if logo:
         store_logo(name, logo)
 
-        flash("Logo reçu : il apparaîtra au classement une fois vérifié par VirusTotal.", "success")
+        flash("Logo reçu et affiché immédiatement. Vérification VirusTotal en arrière-plan ; il sera retiré en cas de détection.", "success")
 
     flash(f"Équipe {name} enregistrée. Bienvenue dans l'Opération Aurore.", "success")
 
@@ -839,7 +839,7 @@ def team_logo_upload():
 
     store_logo(name, logo)
 
-    flash("Logo reçu : il apparaîtra au classement une fois vérifié par VirusTotal.", "success")
+    flash("Logo reçu et affiché immédiatement. Vérification VirusTotal en arrière-plan ; il sera retiré en cas de détection.", "success")
 
     return redirect(url_for("team_page"))
 
@@ -850,7 +850,7 @@ def team_logo_file(name):
         abort(404)
 
     with db() as con:
-        row = con.execute("SELECT 1 FROM teams WHERE logo_file=? AND logo_status='clean'", (name,)).fetchone()
+        row = con.execute("SELECT 1 FROM teams WHERE logo_file=? AND logo_status IN ('clean', 'pending')", (name,)).fetchone()
 
     if not row:
         abort(404)
