@@ -227,6 +227,18 @@ def init_db():
 
         con.execute("UPDATE teams SET nonce = lower(hex(randomblob(16))) WHERE nonce IS NULL")
 
+        con.execute("""CREATE TABLE IF NOT EXISTS team_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            team TEXT NOT NULL COLLATE NOCASE,
+            pseudo TEXT NOT NULL COLLATE NOCASE,
+            role TEXT NOT NULL DEFAULT 'member',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(team, pseudo))""")
+
+        submission_cols = {r["name"] for r in con.execute("PRAGMA table_info(submissions)")}
+        if "submitted_by" not in submission_cols:
+            con.execute("ALTER TABLE submissions ADD COLUMN submitted_by TEXT")
+
         con.execute("""CREATE TABLE IF NOT EXISTS banned (
             name TEXT PRIMARY KEY COLLATE NOCASE,
             at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
@@ -359,6 +371,36 @@ def current_team():
         return None
 
     return row["name"]
+
+
+def current_member():
+    team = current_team()
+    member_id = session.get("member_id")
+    if not team or not member_id:
+        return None
+    with db() as con:
+        row = con.execute(
+            "SELECT id, team, pseudo, role FROM team_members WHERE id=? AND team=?",
+            (member_id, team),
+        ).fetchone()
+    if not row:
+        session.pop("member_id", None)
+        return None
+    return dict(row)
+
+
+def member_pseudo():
+    member = current_member()
+    return member["pseudo"] if member else ""
+
+
+def is_team_owner():
+    member = current_member()
+    return bool(member and member["role"] == "owner")
+
+
+def valid_pseudo(value):
+    return bool(re.fullmatch(r"[\w .-]{2,20}", value or "", re.UNICODE))
 
 
 def with_logo(row):
@@ -655,6 +697,8 @@ def common():
         "orga_logged": orga_session_valid(),
         "csrf_token": csrf_token,
         "team": current_team(),
+        "member_pseudo": member_pseudo,
+        "team_owner": is_team_owner,
         "team_logo_url": team_logo_url,
         "team_logo_status": team_logo_status,
         "default_logo": DEFAULT_LOGO,
@@ -743,6 +787,13 @@ def team_create():
 
     session["team_nonce"] = nonce
 
+    pseudo = request.form.get("pseudo", "").strip() or ("Lutin-" + secrets.token_hex(2))
+    if not valid_pseudo(pseudo):
+        pseudo = "Lutin-" + secrets.token_hex(2)
+    with db() as con:
+        con.execute("INSERT INTO team_members(team, pseudo, role) VALUES (?,?, 'owner')", (name, pseudo))
+        session["member_id"] = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+
     if logo:
         store_logo(name, logo)
 
@@ -818,7 +869,18 @@ def team_join():
 
     session["team_nonce"] = row["nonce"]
 
-    flash(f"Connecté à l'équipe {row['name']}.", "success")
+    pseudo = request.form.get("pseudo", "").strip() or ("Lutin-" + secrets.token_hex(2))
+    if not valid_pseudo(pseudo):
+        flash("Pseudo invalide : 2 à 20 caractères (lettres, chiffres, espace, point ou tiret).", "error")
+        return redirect(url_for("team_page"))
+    with db() as con:
+        if con.execute("SELECT 1 FROM team_members WHERE team=? AND pseudo=?", (row["name"], pseudo)).fetchone():
+            flash("Ce pseudo est déjà utilisé dans cette équipe.", "error")
+            return redirect(url_for("team_page"))
+        cur = con.execute("INSERT INTO team_members(team, pseudo, role) VALUES (?,?, 'member')", (row["name"], pseudo))
+        session["member_id"] = cur.lastrowid
+
+    flash(f"Connecté à l'équipe {row['name']} sous le pseudo {pseudo}.", "success")
 
     return redirect(url_for("index"))
 
@@ -826,8 +888,99 @@ def team_join():
 @app.route("/equipe/quitter", methods=["POST"])
 def team_leave():
     session.pop("team", None)
-
+    session.pop("team_nonce", None)
+    session.pop("member_id", None)
     return redirect(url_for("index"))
+
+
+@app.route("/equipe/pseudo", methods=["POST"])
+def team_pseudo_update():
+    member = current_member()
+    if not member:
+        flash("Connecte-toi à ton équipe.", "error")
+        return redirect(url_for("team_page"))
+    pseudo = request.form.get("pseudo", "").strip()
+    if not valid_pseudo(pseudo):
+        flash("Pseudo invalide : 2 à 20 caractères (lettres, chiffres, espace, point ou tiret).", "error")
+        return redirect(url_for("team_page"))
+    try:
+        with db() as con:
+            con.execute("UPDATE team_members SET pseudo=? WHERE id=?", (pseudo, member["id"]))
+            con.execute("UPDATE submissions SET submitted_by=? WHERE team=? AND submitted_by=?", (pseudo, member["team"], member["pseudo"]))
+    except sqlite3.IntegrityError:
+        flash("Ce pseudo est déjà utilisé dans ton équipe.", "error")
+        return redirect(url_for("team_page"))
+    flash("Ton pseudo a été mis à jour.", "success")
+    return redirect(url_for("team_page"))
+
+
+@app.route("/equipe/config", methods=["GET", "POST"])
+def team_config():
+    team = current_team()
+    if not team:
+        return redirect(url_for("team_page"))
+    if not is_team_owner():
+        abort(403)
+    if request.method == "POST":
+        new_name = request.form.get("team", "").strip()
+        if not TEAM_RE.match(new_name):
+            flash("Nom d'équipe invalide : 2 à 24 caractères.", "error")
+            return redirect(url_for("team_config"))
+        try:
+            with db() as con:
+                con.execute("UPDATE teams SET name=? WHERE name=?", (new_name, team))
+                for table in ("submissions", "downloads", "suspicions", "team_members"):
+                    con.execute(f"UPDATE {table} SET team=? WHERE team=?", (new_name, team))
+        except sqlite3.IntegrityError:
+            flash("Ce nom d'équipe est déjà utilisé.", "error")
+            return redirect(url_for("team_config"))
+        session["team"] = new_name
+        flash("Configuration du groupe enregistrée.", "success")
+        return redirect(url_for("team_config"))
+    with db() as con:
+        members = [dict(r) for r in con.execute(
+            "SELECT id, pseudo, role, created_at FROM team_members WHERE team=? ORDER BY role DESC, created_at",
+            (team,),
+        )]
+    return render_template("team_config.html", members=members)
+
+
+@app.route("/equipe/membre/retirer/<int:member_id>", methods=["POST"])
+def team_member_remove(member_id):
+    team = current_team()
+    if not team or not is_team_owner():
+        abort(403)
+    if session.get("member_id") == member_id:
+        flash("Le créateur ne peut pas se retirer lui-même.", "error")
+        return redirect(url_for("team_config"))
+    with db() as con:
+        con.execute("DELETE FROM team_members WHERE id=? AND team=? AND role!='owner'", (member_id, team))
+    flash("Membre retiré du groupe.", "success")
+    return redirect(url_for("team_config"))
+
+
+@app.route("/equipe/historique")
+def team_history():
+    team = current_team()
+    if not team:
+        return redirect(url_for("team_page"))
+    with db() as con:
+        rows = con.execute(
+            "SELECT challenge_id, submitted_by, submitted_at FROM submissions WHERE team=? ORDER BY submitted_at DESC, id DESC",
+            (team,),
+        ).fetchall()
+    history = []
+    for row in rows:
+        item = BY_ID.get(row["challenge_id"])
+        if item:
+            history.append({
+                "id": row["challenge_id"],
+                "title": "Épreuve secrète" if item.get("hidden") else item["title"],
+                "pseudo": row["submitted_by"] or "Membre historique",
+                "at": to_local(row["submitted_at"]),
+                "points": item["points"],
+            })
+    return render_template("team_history.html", history=history, team_name=team)
 
 
 @app.route("/challenge/<slug>")
@@ -904,7 +1057,7 @@ def submit(challenge_id):
 
     if secrets.compare_digest(answer.casefold().encode(), expected.casefold().encode()):
         with db() as con:
-            cur = con.execute("INSERT OR IGNORE INTO submissions(team, challenge_id) VALUES (?,?)", (team, challenge_id))
+            cur = con.execute("INSERT OR IGNORE INTO submissions(team, challenge_id, submitted_by) VALUES (?,?,?)", (team, challenge_id, member_pseudo() or "Membre"))
 
         if cur.rowcount:
             check_speed(team, item)
