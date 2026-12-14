@@ -19,7 +19,8 @@
     <a href="{{ url_for('index') }}">Épreuves</a>
     <a href="{{ url_for('scoreboard') }}">Classement</a>
     {% if team %}
-      {% from "_logo.html" import logo with context %}<span class="who" data-team="{{ team }}">{{ logo(team_logo_url(team)) }} {{ team }}</span>
+      {% from "_logo.html" import logo with context %}<span class="who" data-team="{{ team }}">{{ logo(team_logo_url(team)) }} {{ team }} · {{ member_pseudo() }}</span>
+      <a href="{{ url_for('team_page') }}">Mon équipe</a>
     {% else %}
       <a href="{{ url_for('team_page') }}" class="cta">Rejoindre</a>
     {% endif %}
