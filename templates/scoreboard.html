@@ -14,7 +14,7 @@
         {% for r in board %}
           <tr class="{% if loop.index <= 3 %}podium p{{ loop.index }}{% endif %} {% if team and r.team|lower == team|lower %}me{% endif %}">
             <td>{{ loop.index }}</td>
-            <td>{{ r.team }}</td>
+            <td><span class="logo">{{ r.logo }}</span> {{ r.team }}</td>
             <td>{{ r.solved }}</td>
             <td><b>{{ r.points or 0 }}</b></td>
           </tr>

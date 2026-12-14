@@ -501,3 +501,58 @@ def test_final_cannot_be_forced_by_post(client):
 def test_no_secret_reachable_over_http(client):
     for path in ("/static/../orga/secrets.json", "/orga/secrets.json", "/instance/ctf.sqlite3", "/files/..%2Forga%2Fsecrets.json", "/static/%2e%2e/app.py", "/challenge_files/lettre.png"):
         assert client.get(path).status_code in (302, 404), path
+
+
+def test_team_logo_chosen_and_shown_on_scoreboard(client, app_mod):
+    client.post("/equipe/creer", data={"team": "Renne", "password": "motdepasse", "rules": "on", "logo": "🦌", "csrf": csrf(client)}, follow_redirects=True)
+
+    submit(client, 1, "NOEL{un}")
+
+    assert client.get("/api/feed").get_json()["ranking"][0]["logo"] == "🦌"
+
+    assert "🦌 Renne" in client.get("/classement").get_data(as_text=True)
+
+    assert 'data-team="Renne">🦌 Renne' in client.get("/").get_data(as_text=True)
+
+
+def test_team_logo_defaults_and_rejects_unknown(client, app_mod):
+    bad = client.post("/equipe/creer", data={"team": "Pirate", "password": "motdepasse", "rules": "on", "logo": "<script>alert(1)</script>", "csrf": csrf(client)}, follow_redirects=True)
+
+    assert "Logo d&#39;équipe invalide" in bad.get_data(as_text=True)
+
+    create_team(client, name="Neutre")
+
+    submit(client, 1, "NOEL{un}")
+
+    assert client.get("/api/feed").get_json()["ranking"][0]["logo"] == app_mod.DEFAULT_LOGO
+
+
+def test_existing_database_gets_logo_column(tmp_path, monkeypatch):
+    import sqlite3
+
+    con = sqlite3.connect(tmp_path / "ctf.sqlite3")
+
+    con.execute("CREATE TABLE teams (name TEXT PRIMARY KEY COLLATE NOCASE, pw_hash TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+
+    con.execute("INSERT INTO teams(name, pw_hash) VALUES ('Ancienne', 'x')")
+
+    con.commit()
+
+    con.close()
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+
+    monkeypatch.setenv("CTF_SECRETS", json.dumps(TEST_SECRETS))
+
+    monkeypatch.setenv("ORGA_PASSWORD", "S3cret-orga!")
+
+    sys.path.insert(0, ROOT)
+
+    if "app" in sys.modules:
+        del sys.modules["app"]
+
+    mod = importlib.import_module("app")
+
+    sys.path.remove(ROOT)
+
+    assert [t["logo"] for t in mod.all_teams()] == [mod.DEFAULT_LOGO]

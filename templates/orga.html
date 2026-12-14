@@ -39,7 +39,7 @@
           {% for r in board %}
             {% set got = solved_map.get(r.team|lower, []) %}
             <tr>
-              <td>{% if r.team|lower in suspects %}<span class="bot" title="Comportement suspect">🤖 </span>{% endif %}{{ r.team }}</td>
+              <td>{% if r.team|lower in suspects %}<span class="bot" title="Comportement suspect">🤖 </span>{% endif %}<span class="logo">{{ r.logo }}</span> {{ r.team }}</td>
               {% for c in challenges %}
                 <td class="cell {% if c.id in got %}yes{% endif %}">{% if c.id in got %}{% if finders[c.id][0].team|lower == r.team|lower %}🩸{% else %}✓{% endif %}{% else %}·{% endif %}</td>
               {% endfor %}

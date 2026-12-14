@@ -409,7 +409,7 @@
         if (board && data.ranking.length && !first) {
           board.textContent = "";
 
-          const me = (document.querySelector(".who") || {}).textContent || "";
+          const me = ((document.querySelector(".who") || {}).dataset || {}).team || "";
 
           for (const row of data.ranking) {
             const li = document.createElement("li");
@@ -418,11 +418,11 @@
 
             const b = document.createElement("b");
 
-            s.textContent = row.team;
+            s.textContent = (row.logo || "⛄") + " " + row.team;
 
             b.textContent = row.points || 0;
 
-            if (me.trim().toLowerCase() === ("⛄ " + row.team).toLowerCase()) li.className = "me";
+            if (me.trim().toLowerCase() === row.team.toLowerCase()) li.className = "me";
 
             li.append(s, b);
 

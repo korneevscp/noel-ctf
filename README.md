@@ -47,7 +47,7 @@ Le coffre (06) reste **scellé** tant que l'équipe n'a pas validé les épreuve
 
 ## Fonctionnalités
 
-Intro terminal animée, neige et aurore, carnet de fragments, coffre final scellé, leurres avec message dédié, first blood 🩸, radio live (toasts des résolutions), compte à rebours, sons WebAudio (bouton ♪), équipes protégées par mot de passe, CSRF, anti-bruteforce, CSP stricte, dashboard orga, contre-mesures anti-IA.
+Logo d'équipe au choix à la création (24 logos prédéfinis, affichés au classement, dans le top 10 et dans l'en-tête), intro terminal animée, neige et aurore, carnet de fragments, coffre final scellé, leurres avec message dédié, first blood 🩸, radio live (toasts des résolutions), compte à rebours, sons WebAudio (bouton ♪), équipes protégées par mot de passe, CSRF, anti-bruteforce, CSP stricte, dashboard orga, contre-mesures anti-IA.
 
 ## Structure du repo
 
@@ -57,7 +57,7 @@ Intro terminal animée, neige et aurore, carnet de fragments, coffre final scell
 | `challenges.py` | Définition des 15 épreuves (titre, points, fichier, prérequis) |
 | `challenge_files/` | Pièces à analyser, **publiques** (servies via `/files/<nom>`) |
 | `templates/`, `static/` | Interface joueurs et orga |
-| `tests/test_app.py` | 40 tests automatisés |
+| `tests/test_app.py` | 43 tests automatisés |
 | `deploy/` | WSGI PythonAnywhere + script soirée locale (tunnel) |
 | `docs/` | Page GitHub Pages qui redirige vers le serveur |
 | `secrets.example.json` | Modèle de `secrets.json` (flags, fragments, leurres, pots de miel, indices) |
@@ -230,13 +230,13 @@ pip install -r requirements.txt pytest
 pytest -q
 ```
 
-Les 40 tests couvrent le flux de soumission, le déblocage du coffre, l'anti-bruteforce, les sessions (équipe et orga), la modération, les alertes anti-IA, les fenêtres `CTF_START` / `CTF_END` et l'absence de fuite de secret par HTTP.
+Les 43 tests couvrent le flux de soumission, le déblocage du coffre, l'anti-bruteforce, les sessions (équipe et orga), la modération, les alertes anti-IA, les fenêtres `CTF_START` / `CTF_END` et l'absence de fuite de secret par HTTP.
 
 La CI GitHub (`.github/workflows/tests.yml`) lance `pytest` à chaque push et pull request sous Python 3.12. L'un des tests vérifie qu'aucun flag n'apparaît en clair dans le code public.
 
 ## Notes sécurité
 
-Audit anti-triche (40 tests automatisés, `pytest -q`) :
+Audit anti-triche (43 tests automatisés, `pytest -q`) :
 
 - Dépendances : versions minimales corrigées, aucune CVE connue (`pip-audit -r requirements.txt`).
 - Session d'équipe liée à un jeton secret : un membre expulsé ne peut pas récupérer une équipe recréée sous le même nom, et un cookie forgé est rejeté.

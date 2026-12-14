@@ -32,6 +32,15 @@
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <label for="c-team">Nom d'équipe</label>
     <input id="c-team" name="team" maxlength="24" minlength="2" required autocomplete="off">
+    <fieldset class="logo-picker">
+      <legend>Logo de l'équipe (affiché au classement)</legend>
+      {% for l in logos %}
+        <label class="logo-opt" title="Logo {{ loop.index }}">
+          <input type="radio" name="logo" value="{{ l }}" {% if l == default_logo %}checked{% endif %}>
+          <span>{{ l }}</span>
+        </label>
+      {% endfor %}
+    </fieldset>
     <label for="c-pw">Mot de passe d'équipe</label>
     <input id="c-pw" type="password" name="password" minlength="6" required autocomplete="new-password">
     <label class="check"><input type="checkbox" name="rules" required> J'accepte les règles, sans IA</label>

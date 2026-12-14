@@ -27,6 +27,10 @@ DB_PATH = os.path.join(DATA_DIR, "ctf.sqlite3")
 
 SUBMIT_LIMIT = int(os.environ.get("SUBMIT_LIMIT_PER_MIN", "10"))
 
+LOGOS = ["⛄", "🎄", "🎅", "🦌", "🎁", "🔔", "⭐", "🧦", "🍪", "🥛", "🛷", "🧝", "👹", "😈", "🐺", "🦊", "🐧", "🐻", "💀", "👾", "🔥", "🥷", "🧊", "🐉"]
+
+DEFAULT_LOGO = LOGOS[0]
+
 ORGA_LIMIT = 5
 
 ORGA_MIN_PASSWORD = 12
@@ -190,6 +194,9 @@ def init_db():
         if "nonce" not in cols:
             con.execute("ALTER TABLE teams ADD COLUMN nonce TEXT")
 
+        if "logo" not in cols:
+            con.execute("ALTER TABLE teams ADD COLUMN logo TEXT")
+
         con.execute("UPDATE teams SET nonce = lower(hex(randomblob(16))) WHERE nonce IS NULL")
 
         con.execute("""CREATE TABLE IF NOT EXISTS banned (
@@ -323,6 +330,16 @@ def current_team():
     return row["name"]
 
 
+def team_logo(name):
+    if not name:
+        return DEFAULT_LOGO
+
+    with db() as con:
+        row = con.execute("SELECT logo FROM teams WHERE name=?", (name,)).fetchone()
+
+    return (row["logo"] if row else None) or DEFAULT_LOGO
+
+
 def is_banned(name):
     with db() as con:
         return con.execute("SELECT 1 FROM banned WHERE name=?", (name,)).fetchone() is not None
@@ -354,8 +371,9 @@ def is_unlocked(challenge, solved):
 
 
 def ranking(limit=None):
-    sql = f"""SELECT team, COUNT(*) solved, SUM({POINTS_SQL}) points, MAX(submitted_at) last
-        FROM submissions GROUP BY team ORDER BY points DESC, last ASC"""
+    sql = f"""SELECT s.team, COUNT(*) solved, SUM({POINTS_SQL}) points, MAX(s.submitted_at) last, COALESCE(MAX(t.logo), '{DEFAULT_LOGO}') logo
+        FROM submissions s LEFT JOIN teams t ON t.name = s.team
+        GROUP BY s.team ORDER BY points DESC, last ASC"""
 
     if limit:
         sql += f" LIMIT {int(limit)}"
@@ -366,7 +384,7 @@ def ranking(limit=None):
 
 def all_teams():
     with db() as con:
-        return [dict(r) for r in con.execute(f"""SELECT t.name team, COUNT(s.challenge_id) solved,
+        return [dict(r) for r in con.execute(f"""SELECT t.name team, COALESCE(t.logo, '{DEFAULT_LOGO}') logo, COUNT(s.challenge_id) solved,
             COALESCE(SUM(CASE WHEN s.challenge_id IS NULL THEN 0 ELSE {POINTS_SQL} END), 0) points
             FROM teams t LEFT JOIN submissions s ON s.team = t.name
             GROUP BY t.name ORDER BY points DESC, t.created_at ASC""")]
@@ -389,6 +407,9 @@ def common():
         "orga_logged": orga_session_valid(),
         "csrf_token": csrf_token,
         "team": current_team(),
+        "team_logo": team_logo,
+        "logos": LOGOS,
+        "default_logo": DEFAULT_LOGO,
         "ctf_state": state,
         "ctf_start": start.isoformat() if start else "",
         "ctf_end": end.isoformat() if end else "",
@@ -437,6 +458,13 @@ def team_create():
 
         return redirect(url_for("team_page"))
 
+    logo = request.form.get("logo", DEFAULT_LOGO)
+
+    if logo not in LOGOS:
+        flash("Logo d'équipe invalide : choisis-en un dans la liste.", "error")
+
+        return redirect(url_for("team_page"))
+
     if request.form.get("rules") != "on":
         flash("Tu dois accepter les règles (sans IA) pour t'inscrire.", "error")
 
@@ -456,7 +484,7 @@ def team_create():
 
     try:
         with db() as con:
-            con.execute("INSERT INTO teams(name, pw_hash, nonce) VALUES (?,?,?)", (name, generate_password_hash(password), nonce))
+            con.execute("INSERT INTO teams(name, pw_hash, nonce, logo) VALUES (?,?,?,?)", (name, generate_password_hash(password), nonce, logo))
 
     except sqlite3.IntegrityError:
         flash("Ce nom d'équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
