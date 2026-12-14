@@ -527,6 +527,7 @@ label.check input { width: auto; margin: 0; }
   #snow { display: none; }
 }
 
-.logo { display: inline-block; min-width: 1.4em; text-align: center; }
+.logo { display: inline-flex; width: 24px; height: 24px; min-width: 24px; align-items: center; justify-content: center; border-radius: 50%; overflow: hidden; vertical-align: middle; text-align: center; }
+.logo-fallback { background: rgba(105, 220, 190, .12); border: 1px solid rgba(105, 220, 190, .35); font-size: 13px; line-height: 1; }
 
-img.logo { width: 24px; height: 24px; object-fit: cover; border-radius: 6px; vertical-align: middle; }
+img.logo { width: 24px; height: 24px; min-width: 24px; object-fit: cover; object-position: center; border-radius: 50%; vertical-align: middle; }
