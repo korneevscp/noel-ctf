@@ -865,20 +865,24 @@ def team_join():
 
         return redirect(url_for("team_page"))
 
-    session["team"] = row["name"]
-
-    session["team_nonce"] = row["nonce"]
-
     pseudo = request.form.get("pseudo", "").strip() or ("Lutin-" + secrets.token_hex(2))
     if not valid_pseudo(pseudo):
         flash("Pseudo invalide : 2 à 20 caractères (lettres, chiffres, espace, point ou tiret).", "error")
         return redirect(url_for("team_page"))
-    with db() as con:
-        if con.execute("SELECT 1 FROM team_members WHERE team=? AND pseudo=?", (row["name"], pseudo)).fetchone():
-            flash("Ce pseudo est déjà utilisé dans cette équipe.", "error")
-            return redirect(url_for("team_page"))
-        cur = con.execute("INSERT INTO team_members(team, pseudo, role) VALUES (?,?, 'member')", (row["name"], pseudo))
-        session["member_id"] = cur.lastrowid
+    try:
+        with db() as con:
+            has_members = con.execute("SELECT 1 FROM team_members WHERE team=? LIMIT 1", (row["name"],)).fetchone()
+            if con.execute("SELECT 1 FROM team_members WHERE team=? AND pseudo=?", (row["name"], pseudo)).fetchone():
+                flash("Ce pseudo est déjà utilisé dans cette équipe.", "error")
+                return redirect(url_for("team_page"))
+            role = "owner" if not has_members else "member"
+            cur = con.execute("INSERT INTO team_members(team, pseudo, role) VALUES (?,?,?)", (row["name"], pseudo, role))
+            session["member_id"] = cur.lastrowid
+    except sqlite3.IntegrityError:
+        flash("Ce pseudo est déjà utilisé dans cette équipe.", "error")
+        return redirect(url_for("team_page"))
+    session["team"] = row["name"]
+    session["team_nonce"] = row["nonce"]
 
     flash(f"Connecté à l'équipe {row['name']} sous le pseudo {pseudo}.", "success")
 
@@ -887,6 +891,18 @@ def team_join():
 
 @app.route("/equipe/quitter", methods=["POST"])
 def team_leave():
+    member = current_member()
+    if member:
+        with db() as con:
+            con.execute("DELETE FROM team_members WHERE id=? AND role!='owner'", (member["id"],))
+            if member["role"] == "owner":
+                next_owner = con.execute(
+                    "SELECT id FROM team_members WHERE team=? ORDER BY created_at, id LIMIT 1",
+                    (member["team"],),
+                ).fetchone()
+                if next_owner:
+                    con.execute("UPDATE team_members SET role='owner' WHERE id=?", (next_owner["id"],))
+                con.execute("DELETE FROM team_members WHERE id=?", (member["id"],))
     session.pop("team", None)
     session.pop("team_nonce", None)
     session.pop("member_id", None)
@@ -906,7 +922,6 @@ def team_pseudo_update():
     try:
         with db() as con:
             con.execute("UPDATE team_members SET pseudo=? WHERE id=?", (pseudo, member["id"]))
-            con.execute("UPDATE submissions SET submitted_by=? WHERE team=? AND submitted_by=?", (pseudo, member["team"], member["pseudo"]))
     except sqlite3.IntegrityError:
         flash("Ce pseudo est déjà utilisé dans ton équipe.", "error")
         return redirect(url_for("team_page"))
@@ -1024,9 +1039,8 @@ def submit(challenge_id):
 
     team = current_team()
 
-    if not team:
-        flash("Crée ou rejoins une équipe avant de soumettre.", "error")
-
+    if not team or not current_member():
+        flash("Rejoins ton équipe avec un pseudo pour soumettre un flag.", "error")
         return redirect(url_for("team_page"))
 
     if not is_unlocked(item, solved_by(team)):
