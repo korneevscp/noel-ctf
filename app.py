@@ -145,7 +145,8 @@ def prepare_letter_challenge():
             "puis remets les caractères de chaque morceau dans le bon sens."
         )
         metadata.add_text("Copyright", "Atelier du Pôle Nord — inventaire 3301")
-        metadata.add_text("Software", "AuroreMetadataVersion=2")
+        metadata.add_text("AuroreMetadataVersion", "2")
+        metadata.add_text("Software", "Opération Aurore — inventaire 3301")
 
         temporary = path + ".tmp"
         image.save(temporary, format="PNG", pnginfo=metadata, optimize=True)
