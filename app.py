@@ -5,13 +5,18 @@ import logging
 import os
 import re
 import secrets
+import io
 import sqlite3
+import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from functools import wraps
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from PIL import Image, ImageOps
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -21,15 +26,35 @@ DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(BASE, "instance")
 
 FILES_DIR = os.path.join(BASE, "challenge_files")
 
+LOGO_DIR = os.path.join(DATA_DIR, "logos")
+
+LOGO_PENDING_DIR = os.path.join(LOGO_DIR, "pending")
+
+os.makedirs(LOGO_PENDING_DIR, exist_ok=True)
+
 os.makedirs(DATA_DIR, exist_ok=True)
 
 DB_PATH = os.path.join(DATA_DIR, "ctf.sqlite3")
 
 SUBMIT_LIMIT = int(os.environ.get("SUBMIT_LIMIT_PER_MIN", "10"))
 
-LOGOS = ["⛄", "🎄", "🎅", "🦌", "🎁", "🔔", "⭐", "🧦", "🍪", "🥛", "🛷", "🧝", "👹", "😈", "🐺", "🦊", "🐧", "🐻", "💀", "👾", "🔥", "🥷", "🧊", "🐉"]
+DEFAULT_LOGO = "⛄"
 
-DEFAULT_LOGO = LOGOS[0]
+LOGO_MAX_BYTES = 256 * 1024
+
+LOGO_SIZE = 128
+
+LOGO_FORMATS = {"PNG", "JPEG", "GIF", "WEBP"}
+
+LOGO_NAME_RE = re.compile(r"^[0-9a-f]{32}\.png$")
+
+VT_API = "https://www.virustotal.com/api/v3"
+
+VT_POLL_SECONDS = 15
+
+VT_POLL_TRIES = 8
+
+Image.MAX_IMAGE_PIXELS = 4_000_000
 
 ORGA_LIMIT = 5
 
@@ -194,8 +219,11 @@ def init_db():
         if "nonce" not in cols:
             con.execute("ALTER TABLE teams ADD COLUMN nonce TEXT")
 
-        if "logo" not in cols:
-            con.execute("ALTER TABLE teams ADD COLUMN logo TEXT")
+        if "logo_file" not in cols:
+            con.execute("ALTER TABLE teams ADD COLUMN logo_file TEXT")
+
+        if "logo_status" not in cols:
+            con.execute("ALTER TABLE teams ADD COLUMN logo_status TEXT")
 
         con.execute("UPDATE teams SET nonce = lower(hex(randomblob(16))) WHERE nonce IS NULL")
 
@@ -260,6 +288,9 @@ def csrf_token():
 
 @app.before_request
 def check_csrf():
+    if request.endpoint in ("team_create", "team_logo_upload"):
+        request.max_content_length = LOGO_MAX_BYTES + 16 * 1024
+
     if request.method == "POST":
         sent = request.form.get("csrf", "")
 
@@ -330,14 +361,32 @@ def current_team():
     return row["name"]
 
 
-def team_logo(name):
+def with_logo(row):
+    clean = row.get("logo_status") == "clean" and row.get("logo_file")
+
+    row["logo_url"] = f"/logo/{row['logo_file']}" if clean else ""
+
+    return row
+
+
+def team_logo_url(name):
     if not name:
-        return DEFAULT_LOGO
+        return ""
 
     with db() as con:
-        row = con.execute("SELECT logo FROM teams WHERE name=?", (name,)).fetchone()
+        row = con.execute("SELECT logo_file, logo_status FROM teams WHERE name=?", (name,)).fetchone()
 
-    return (row["logo"] if row else None) or DEFAULT_LOGO
+    return with_logo(dict(row))["logo_url"] if row else ""
+
+
+def team_logo_status(name):
+    if not name:
+        return None
+
+    with db() as con:
+        row = con.execute("SELECT logo_status FROM teams WHERE name=?", (name,)).fetchone()
+
+    return row["logo_status"] if row else None
 
 
 def is_banned(name):
@@ -350,7 +399,206 @@ def flag_suspect(team, kind, detail):
         con.execute("INSERT INTO suspicions(team, kind, detail) VALUES (?,?,?)", (team, kind, detail))
 
 
+def delete_logo_files(token):
+    if not token or not LOGO_NAME_RE.match(token):
+        return
+
+    for path in (os.path.join(LOGO_DIR, token), os.path.join(LOGO_PENDING_DIR, token[:-4] + ".bin")):
+        try:
+            os.remove(path)
+
+        except OSError:
+            pass
+
+
+def sanitize_logo(data):
+    try:
+        probe = Image.open(io.BytesIO(data))
+
+        if probe.format not in LOGO_FORMATS:
+            return None
+
+        probe.verify()
+
+        img = Image.open(io.BytesIO(data))
+
+        img.seek(0)
+
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+
+        img = ImageOps.fit(img, (LOGO_SIZE, LOGO_SIZE), Image.LANCZOS)
+
+        out = io.BytesIO()
+
+        img.save(out, "PNG", optimize=True)
+
+        return out.getvalue()
+
+    except Exception:
+        return None
+
+
+def read_logo_upload():
+    upload = request.files.get("logo")
+
+    if upload is None or not upload.filename:
+        return None
+
+    raw = upload.stream.read(LOGO_MAX_BYTES + 1)
+
+    if not raw or len(raw) > LOGO_MAX_BYTES:
+        return False
+
+    clean = sanitize_logo(raw)
+
+    if clean is None:
+        return False
+
+    return {"original": raw, "png": clean}
+
+
+def vt_request(method, path, key, body=None, content_type=None):
+    headers = {"x-apikey": key, "accept": "application/json"}
+
+    if content_type:
+        headers["content-type"] = content_type
+
+    req = urllib.request.Request(VT_API + path, data=body, headers=headers, method=method)
+
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.load(resp)
+
+
+def vt_verdict(stats):
+    total = sum(int(v) for v in (stats or {}).values())
+
+    if not total:
+        return None
+
+    bad = int(stats.get("malicious", 0)) + int(stats.get("suspicious", 0))
+
+    return ("rejected", f"{bad} moteur(s) VirusTotal signalent le fichier") if bad else ("clean", "aucune détection")
+
+
+def vt_scan(data):
+    key = os.environ.get("VT_API_KEY", "").strip()
+
+    if not key:
+        return "error", "VT_API_KEY non configurée : logo non vérifié"
+
+    sha = hashlib.sha256(data).hexdigest()
+
+    try:
+        try:
+            known = vt_request("GET", f"/files/{sha}", key)
+
+            verdict = vt_verdict(known["data"]["attributes"].get("last_analysis_stats"))
+
+            if verdict:
+                return verdict
+
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+
+        boundary = secrets.token_hex(16)
+
+        body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="logo.bin"\r\nContent-Type: application/octet-stream\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
+
+        sent = vt_request("POST", "/files", key, body, f"multipart/form-data; boundary={boundary}")
+
+        analysis_id = sent["data"]["id"]
+
+        for _ in range(VT_POLL_TRIES):
+            time.sleep(VT_POLL_SECONDS)
+
+            result = vt_request("GET", f"/analyses/{analysis_id}", key)
+
+            attrs = result["data"]["attributes"]
+
+            if attrs.get("status") == "completed":
+                return vt_verdict(attrs.get("stats")) or ("error", "analyse VirusTotal vide")
+
+        return "error", "délai VirusTotal dépassé"
+
+    except Exception as exc:
+        return "error", f"erreur VirusTotal : {type(exc).__name__}"
+
+
+def scan_logo(name, token):
+    pending = os.path.join(LOGO_PENDING_DIR, token[:-4] + ".bin")
+
+    try:
+        with open(pending, "rb") as fh:
+            original = fh.read()
+
+    except OSError:
+        return
+
+    status, detail = vt_scan(original)
+
+    with db() as con:
+        cur = con.execute("UPDATE teams SET logo_status=? WHERE name=? AND logo_file=? AND logo_status='pending'", (status, name, token))
+
+    if not cur.rowcount:
+        return
+
+    try:
+        os.remove(pending)
+
+    except OSError:
+        pass
+
+    if status != "clean":
+        try:
+            os.remove(os.path.join(LOGO_DIR, token))
+
+        except OSError:
+            pass
+
+    if status == "rejected":
+        flag_suspect(name, "logo refusé", f"logo rejeté par VirusTotal : {detail}")
+
+
+def start_scan(name, token):
+    threading.Thread(target=scan_logo, args=(name, token), daemon=True).start()
+
+
+def store_logo(name, logo):
+    token = secrets.token_hex(16) + ".png"
+
+    with open(os.path.join(LOGO_DIR, token), "wb") as fh:
+        fh.write(logo["png"])
+
+    with open(os.path.join(LOGO_PENDING_DIR, token[:-4] + ".bin"), "wb") as fh:
+        fh.write(logo["original"])
+
+    with db() as con:
+        old = con.execute("SELECT logo_file FROM teams WHERE name=?", (name,)).fetchone()
+
+        con.execute("UPDATE teams SET logo_file=?, logo_status='pending' WHERE name=?", (token, name))
+
+    if old:
+        delete_logo_files(old["logo_file"])
+
+    start_scan(name, token)
+
+
+def resume_pending_scans():
+    with db() as con:
+        rows = con.execute("SELECT name, logo_file FROM teams WHERE logo_status='pending' AND logo_file IS NOT NULL").fetchall()
+
+    for row in rows:
+        start_scan(row["name"], row["logo_file"])
+
+
 def remove_team(name):
+    with db() as con:
+        old = con.execute("SELECT logo_file FROM teams WHERE name=?", (name,)).fetchone()
+
+    if old:
+        delete_logo_files(old["logo_file"])
+
     with db() as con:
         for table in ("submissions", "downloads", "suspicions"):
             con.execute(f"DELETE FROM {table} WHERE team=?", (name,))
@@ -371,7 +619,7 @@ def is_unlocked(challenge, solved):
 
 
 def ranking(limit=None):
-    sql = f"""SELECT s.team, COUNT(*) solved, SUM({POINTS_SQL}) points, MAX(s.submitted_at) last, COALESCE(MAX(t.logo), '{DEFAULT_LOGO}') logo
+    sql = f"""SELECT s.team, COUNT(*) solved, SUM({POINTS_SQL}) points, MAX(s.submitted_at) last, MAX(t.logo_file) logo_file, MAX(t.logo_status) logo_status
         FROM submissions s LEFT JOIN teams t ON t.name = s.team
         GROUP BY s.team ORDER BY points DESC, last ASC"""
 
@@ -379,12 +627,12 @@ def ranking(limit=None):
         sql += f" LIMIT {int(limit)}"
 
     with db() as con:
-        return [dict(r) for r in con.execute(sql)]
+        return [with_logo(dict(r)) for r in con.execute(sql)]
 
 
 def all_teams():
     with db() as con:
-        return [dict(r) for r in con.execute(f"""SELECT t.name team, COALESCE(t.logo, '{DEFAULT_LOGO}') logo, COUNT(s.challenge_id) solved,
+        return [with_logo(dict(r)) for r in con.execute(f"""SELECT t.name team, t.logo_file, t.logo_status, COUNT(s.challenge_id) solved,
             COALESCE(SUM(CASE WHEN s.challenge_id IS NULL THEN 0 ELSE {POINTS_SQL} END), 0) points
             FROM teams t LEFT JOIN submissions s ON s.team = t.name
             GROUP BY t.name ORDER BY points DESC, t.created_at ASC""")]
@@ -407,8 +655,8 @@ def common():
         "orga_logged": orga_session_valid(),
         "csrf_token": csrf_token,
         "team": current_team(),
-        "team_logo": team_logo,
-        "logos": LOGOS,
+        "team_logo_url": team_logo_url,
+        "team_logo_status": team_logo_status,
         "default_logo": DEFAULT_LOGO,
         "ctf_state": state,
         "ctf_start": start.isoformat() if start else "",
@@ -458,13 +706,6 @@ def team_create():
 
         return redirect(url_for("team_page"))
 
-    logo = request.form.get("logo", DEFAULT_LOGO)
-
-    if logo not in LOGOS:
-        flash("Logo d'équipe invalide : choisis-en un dans la liste.", "error")
-
-        return redirect(url_for("team_page"))
-
     if request.form.get("rules") != "on":
         flash("Tu dois accepter les règles (sans IA) pour t'inscrire.", "error")
 
@@ -480,11 +721,18 @@ def team_create():
 
         return redirect(url_for("team_page"))
 
+    logo = read_logo_upload()
+
+    if logo is False:
+        flash("Logo refusé : envoie une image PNG, JPEG, GIF ou WebP de 256 Ko maximum.", "error")
+
+        return redirect(url_for("team_page"))
+
     nonce = secrets.token_hex(16)
 
     try:
         with db() as con:
-            con.execute("INSERT INTO teams(name, pw_hash, nonce, logo) VALUES (?,?,?,?)", (name, generate_password_hash(password), nonce, logo))
+            con.execute("INSERT INTO teams(name, pw_hash, nonce) VALUES (?,?,?)", (name, generate_password_hash(password), nonce))
 
     except sqlite3.IntegrityError:
         flash("Ce nom d'équipe existe déjà. Rejoins-la avec son mot de passe.", "error")
@@ -495,9 +743,56 @@ def team_create():
 
     session["team_nonce"] = nonce
 
+    if logo:
+        store_logo(name, logo)
+
+        flash("Logo reçu : il apparaîtra au classement une fois vérifié par VirusTotal.", "success")
+
     flash(f"Équipe {name} enregistrée. Bienvenue dans l'Opération Aurore.", "success")
 
     return redirect(url_for("index"))
+
+
+@app.route("/equipe/logo", methods=["POST"])
+def team_logo_upload():
+    name = current_team()
+
+    if not name:
+        flash("Connecte-toi à ton équipe avant d'envoyer un logo.", "error")
+
+        return redirect(url_for("team_page"))
+
+    if any_throttled((f"logo:{name.casefold()}", 3, 600), ("logo:*", 30, 600)):
+        flash("Trop d'envois de logo. Patiente quelques minutes.", "error")
+
+        return redirect(url_for("team_page"))
+
+    logo = read_logo_upload()
+
+    if not logo:
+        flash("Logo refusé : envoie une image PNG, JPEG, GIF ou WebP de 256 Ko maximum.", "error")
+
+        return redirect(url_for("team_page"))
+
+    store_logo(name, logo)
+
+    flash("Logo reçu : il apparaîtra au classement une fois vérifié par VirusTotal.", "success")
+
+    return redirect(url_for("team_page"))
+
+
+@app.route("/logo/<name>")
+def team_logo_file(name):
+    if not LOGO_NAME_RE.match(name):
+        abort(404)
+
+    with db() as con:
+        row = con.execute("SELECT 1 FROM teams WHERE logo_file=? AND logo_status='clean'", (name,)).fetchone()
+
+    if not row:
+        abort(404)
+
+    return send_from_directory(LOGO_DIR, name, mimetype="image/png", max_age=3600)
 
 
 @app.route("/equipe/rejoindre", methods=["POST"])
@@ -881,6 +1176,9 @@ def bad_request(e):
 @app.errorhandler(403)
 def forbidden(_):
     return render_template("error.html", code=403, msg="Accès refusé. Le CTF n'a peut-être pas encore commencé."), 403
+
+
+resume_pending_scans()
 
 
 if __name__ == "__main__":

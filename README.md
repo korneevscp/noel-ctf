@@ -47,7 +47,7 @@ Le coffre (06) reste **scellé** tant que l'équipe n'a pas validé les épreuve
 
 ## Fonctionnalités
 
-Logo d'équipe au choix à la création (24 logos prédéfinis, affichés au classement, dans le top 10 et dans l'en-tête), intro terminal animée, neige et aurore, carnet de fragments, coffre final scellé, leurres avec message dédié, first blood 🩸, radio live (toasts des résolutions), compte à rebours, sons WebAudio (bouton ♪), équipes protégées par mot de passe, CSRF, anti-bruteforce, CSP stricte, dashboard orga, contre-mesures anti-IA.
+Logo d'équipe uploadé à la création, vérifié par VirusTotal (affiché au classement, dans le top 10 et dans l'en-tête), intro terminal animée, neige et aurore, carnet de fragments, coffre final scellé, leurres avec message dédié, first blood 🩸, radio live (toasts des résolutions), compte à rebours, sons WebAudio (bouton ♪), équipes protégées par mot de passe, CSRF, anti-bruteforce, CSP stricte, dashboard orga, contre-mesures anti-IA.
 
 ## Structure du repo
 
@@ -57,7 +57,7 @@ Logo d'équipe au choix à la création (24 logos prédéfinis, affichés au cla
 | `challenges.py` | Définition des 15 épreuves (titre, points, fichier, prérequis) |
 | `challenge_files/` | Pièces à analyser, **publiques** (servies via `/files/<nom>`) |
 | `templates/`, `static/` | Interface joueurs et orga |
-| `tests/test_app.py` | 43 tests automatisés |
+| `tests/test_app.py` | 51 tests automatisés |
 | `deploy/` | WSGI PythonAnywhere + script soirée locale (tunnel) |
 | `docs/` | Page GitHub Pages qui redirige vers le serveur |
 | `secrets.example.json` | Modèle de `secrets.json` (flags, fragments, leurres, pots de miel, indices) |
@@ -128,6 +128,7 @@ Pour un test rapide sans gunicorn : `python app.py` (écoute sur `127.0.0.1:5000
 | `CTF_START` / `CTF_END` | Optionnel, ISO 8601 (`2026-12-20T20:00:00+01:00`) : compte à rebours, fichiers bloqués avant, soumissions fermées après |
 | `CTF_TZ` | Fuseau d'affichage des heures dans le dashboard orga (défaut `Europe/Paris`) |
 | `SUBMIT_LIMIT_PER_MIN` | Soumissions de flag max par minute et par équipe (défaut `10`) |
+| `VT_API_KEY` | Clé API VirusTotal (gratuite). **Sans elle, les logos restent en erreur et ne s'affichent jamais** (la vérification échoue en mode sécurisé) |
 | `HOST` / `PORT` | Uniquement pour `python app.py`. Avec Docker, `PORT` règle le port de gunicorn (défaut `8000`) |
 
 Ordre de recherche des secrets : `CTF_SECRETS`, puis `CTF_SECRETS_FILE`, puis `DATA_DIR/secrets.json`, puis `orga/secrets.json`.
@@ -205,6 +206,21 @@ Les joueurs ne voient **aucun indice** sur le site. Les indices sont dans `orga/
 
 Chaque épreuve du dashboard `/orga` affiche son **temps normal de résolution** (⏱ dans l'en-tête, et dans le détail avec le seuil d'alerte « trop rapide »). Les valeurs sont dans le champ `normal_min` de `challenges.py` (`[min, max]` en minutes) : ajuste-les après ta soirée de test.
 
+## Logos d'équipe
+
+À la création (ou plus tard depuis la page `/equipe`), une équipe peut envoyer un logo : PNG, JPEG, GIF ou WebP, **256 Ko maximum**.
+
+1. Le fichier est vérifié par Pillow (vrai format d'image, taille raisonnable), puis **ré-encodé en PNG 128×128** : tout contenu ajouté ou caché dans le fichier d'origine disparaît.
+2. Le fichier d'origine est vérifié par **VirusTotal** en arrière-plan : recherche par hash, puis envoi et attente du résultat si le fichier est inconnu. Le logo n'est affiché que si aucun moteur ne le signale (`malicious` + `suspicious` = 0).
+3. Tant que le logo n'est pas validé (en cours, refusé, erreur), le ⛄ par défaut est affiché. Un logo refusé est supprimé et une alerte « logo refusé » apparaît côté orga.
+
+À savoir :
+
+- Le plan gratuit de VirusTotal est limité (4 requêtes/minute, 500/jour) et **les fichiers envoyés deviennent consultables par la communauté VirusTotal**. Préviens les joueurs que leur logo lui sera transmis.
+- Le serveur doit pouvoir joindre `www.virustotal.com`. Sur PythonAnywhere gratuit, l'accès sortant est limité à une liste de sites : vérifie que VirusTotal y est avant la soirée.
+- Si le serveur redémarre pendant une vérification, elle reprend au redémarrage.
+- Les logos sont stockés dans `DATA_DIR/logos/` (ignoré par Git) et supprimés quand une équipe est expulsée ou banni.
+
 ## Modération (dashboard `/orga`)
 
 - **Expulser** : supprime l'équipe et ses points, déconnecte ses membres. Elle peut se réinscrire.
@@ -230,13 +246,13 @@ pip install -r requirements.txt pytest
 pytest -q
 ```
 
-Les 43 tests couvrent le flux de soumission, le déblocage du coffre, l'anti-bruteforce, les sessions (équipe et orga), la modération, les alertes anti-IA, les fenêtres `CTF_START` / `CTF_END` et l'absence de fuite de secret par HTTP.
+Les 51 tests couvrent le flux de soumission, le déblocage du coffre, l'anti-bruteforce, les sessions (équipe et orga), la modération, les alertes anti-IA, les fenêtres `CTF_START` / `CTF_END` et l'absence de fuite de secret par HTTP, l'upload et la vérification des logos.
 
 La CI GitHub (`.github/workflows/tests.yml`) lance `pytest` à chaque push et pull request sous Python 3.12. L'un des tests vérifie qu'aucun flag n'apparaît en clair dans le code public.
 
 ## Notes sécurité
 
-Audit anti-triche (43 tests automatisés, `pytest -q`) :
+Audit anti-triche (51 tests automatisés, `pytest -q`) :
 
 - Dépendances : versions minimales corrigées, aucune CVE connue (`pip-audit -r requirements.txt`).
 - Session d'équipe liée à un jeton secret : un membre expulsé ne peut pas récupérer une équipe recréée sous le même nom, et un cookie forgé est rejeté.

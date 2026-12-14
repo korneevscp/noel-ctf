@@ -418,7 +418,23 @@
 
             const b = document.createElement("b");
 
-            s.textContent = (row.logo || "⛄") + " " + row.team;
+            if (row.logo_url && row.logo_url.indexOf("/logo/") === 0) {
+              const img = document.createElement("img");
+
+              img.className = "logo";
+
+              img.src = row.logo_url;
+
+              img.width = 24;
+
+              img.height = 24;
+
+              img.alt = "";
+
+              s.append(img, " " + row.team);
+            } else {
+              s.textContent = "⛄ " + row.team;
+            }
 
             b.textContent = row.points || 0;
 

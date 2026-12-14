@@ -503,31 +503,186 @@ def test_no_secret_reachable_over_http(client):
         assert client.get(path).status_code in (302, 404), path
 
 
-def test_team_logo_chosen_and_shown_on_scoreboard(client, app_mod):
-    client.post("/equipe/creer", data={"team": "Renne", "password": "motdepasse", "rules": "on", "logo": "🦌", "csrf": csrf(client)}, follow_redirects=True)
+def make_png(color=(200, 30, 30), size=(300, 200)):
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+
+    Image.new("RGB", size, color).save(out, "PNG")
+
+    return out.getvalue()
+
+
+def create_team_with_logo(client, data, name="Renne", **kw):
+    import io
+
+    form = {"team": name, "password": "motdepasse", "rules": "on", "csrf": csrf(client), "logo": (io.BytesIO(data), "logo.png")}
+
+    return client.post("/equipe/creer", data=form, content_type="multipart/form-data", follow_redirects=True, **kw)
+
+
+def run_scan_inline(app_mod, monkeypatch, verdict):
+    monkeypatch.setattr(app_mod, "vt_scan", lambda data: verdict)
+
+    monkeypatch.setattr(app_mod, "start_scan", lambda name, token: app_mod.scan_logo(name, token))
+
+
+def test_logo_clean_is_shown_and_served_resized(client, app_mod, monkeypatch):
+    import io
+
+    from PIL import Image
+
+    run_scan_inline(app_mod, monkeypatch, ("clean", "aucune détection"))
+
+    assert "Logo reçu" in create_team_with_logo(client, make_png()).get_data(as_text=True)
 
     submit(client, 1, "NOEL{un}")
 
-    assert client.get("/api/feed").get_json()["ranking"][0]["logo"] == "🦌"
+    row = client.get("/api/feed").get_json()["ranking"][0]
 
-    assert "🦌 Renne" in client.get("/classement").get_data(as_text=True)
+    assert row["logo_url"].startswith("/logo/")
 
-    assert 'data-team="Renne">🦌 Renne' in client.get("/").get_data(as_text=True)
+    assert row["logo_url"] in client.get("/classement").get_data(as_text=True)
+
+    img = client.get(row["logo_url"])
+
+    assert img.status_code == 200 and img.mimetype == "image/png"
+
+    assert Image.open(io.BytesIO(img.data)).size == (128, 128)
 
 
-def test_team_logo_defaults_and_rejects_unknown(client, app_mod):
-    bad = client.post("/equipe/creer", data={"team": "Pirate", "password": "motdepasse", "rules": "on", "logo": "<script>alert(1)</script>", "csrf": csrf(client)}, follow_redirects=True)
+def test_logo_rejected_by_virustotal_is_hidden_and_logged(client, app_mod, monkeypatch):
+    run_scan_inline(app_mod, monkeypatch, ("rejected", "3 moteur(s) VirusTotal signalent le fichier"))
 
-    assert "Logo d&#39;équipe invalide" in bad.get_data(as_text=True)
-
-    create_team(client, name="Neutre")
+    create_team_with_logo(client, make_png())
 
     submit(client, 1, "NOEL{un}")
 
-    assert client.get("/api/feed").get_json()["ranking"][0]["logo"] == app_mod.DEFAULT_LOGO
+    assert client.get("/api/feed").get_json()["ranking"][0]["logo_url"] == ""
+
+    with app_mod.db() as con:
+        kinds = [r["kind"] for r in con.execute("SELECT kind FROM suspicions")]
+
+        token = con.execute("SELECT logo_file FROM teams").fetchone()["logo_file"]
+
+    assert "logo refusé" in kinds
+
+    assert not os.path.exists(os.path.join(app_mod.LOGO_DIR, token))
+
+    assert client.get(f"/logo/{token}").status_code == 404
 
 
-def test_existing_database_gets_logo_column(tmp_path, monkeypatch):
+def test_logo_pending_or_unchecked_is_not_public(client, app_mod, monkeypatch):
+    monkeypatch.setattr(app_mod, "start_scan", lambda name, token: None)
+
+    create_team_with_logo(client, make_png())
+
+    submit(client, 1, "NOEL{un}")
+
+    assert client.get("/api/feed").get_json()["ranking"][0]["logo_url"] == ""
+
+    with app_mod.db() as con:
+        token = con.execute("SELECT logo_file FROM teams").fetchone()["logo_file"]
+
+    assert client.get(f"/logo/{token}").status_code == 404
+
+
+def test_logo_without_api_key_fails_closed(app_mod, monkeypatch):
+    monkeypatch.delenv("VT_API_KEY", raising=False)
+
+    status, _ = app_mod.vt_scan(b"x")
+
+    assert status == "error"
+
+
+def test_logo_not_an_image_refused_and_team_not_created(client, app_mod):
+    r = create_team_with_logo(client, b"<?php system($_GET['c']); ?>", name="Pirate")
+
+    assert "Logo refusé" in r.get_data(as_text=True)
+
+    with app_mod.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM teams").fetchone()[0] == 0
+
+
+def test_logo_too_big_refused(client):
+    import io
+
+    token = csrf(client)
+
+    r = client.post("/equipe/creer", data={"team": "Gros", "password": "motdepasse", "rules": "on", "csrf": token, "logo": (io.BytesIO(b"0" * 400 * 1024), "gros.png")}, content_type="multipart/form-data")
+
+    assert r.status_code == 413
+
+
+def test_logo_payload_is_stripped_by_reencoding(app_mod):
+    evil = make_png() + b"<script>alert(1)</script><?php evil(); ?>"
+
+    out = app_mod.sanitize_logo(evil)
+
+    assert out is not None and b"<script>" not in out and b"<?php" not in out
+
+    assert app_mod.sanitize_logo(b"GIF89a" + b"\x00" * 10) is None
+
+
+def test_logo_route_rejects_traversal(client):
+    for name in ("../secret_key", "..%2Fsecret_key", "abc.png", "x" * 32 + ".png"):
+        assert client.get(f"/logo/{name}").status_code == 404
+
+
+def test_logo_reupload_requires_team(client):
+    import io
+
+    token = csrf(client)
+
+    r = client.post("/equipe/logo", data={"csrf": token, "logo": (io.BytesIO(make_png()), "l.png")}, content_type="multipart/form-data", follow_redirects=True)
+
+    assert "Connecte-toi" in r.get_data(as_text=True)
+
+
+def test_virustotal_flow_known_clean_unknown_then_upload_and_malicious(app_mod, monkeypatch):
+    import urllib.error
+
+    monkeypatch.setenv("VT_API_KEY", "cle-test")
+
+    monkeypatch.setattr(app_mod, "VT_POLL_SECONDS", 0)
+
+    calls = []
+
+    def known_clean(method, path, key, body=None, content_type=None):
+        calls.append((method, path))
+
+        return {"data": {"attributes": {"last_analysis_stats": {"malicious": 0, "suspicious": 0, "undetected": 60, "harmless": 5}}}}
+
+    monkeypatch.setattr(app_mod, "vt_request", known_clean)
+
+    assert app_mod.vt_scan(b"img")[0] == "clean" and calls == [("GET", "/files/" + __import__("hashlib").sha256(b"img").hexdigest())]
+
+    def unknown_then_bad(method, path, key, body=None, content_type=None):
+        if method == "GET" and path.startswith("/files/"):
+            raise urllib.error.HTTPError(path, 404, "nf", {}, None)
+
+        if method == "POST":
+            assert b"img" in body and content_type.startswith("multipart/form-data")
+
+            return {"data": {"id": "an-1"}}
+
+        return {"data": {"attributes": {"status": "completed", "stats": {"malicious": 2, "suspicious": 0, "undetected": 60}}}}
+
+    monkeypatch.setattr(app_mod, "vt_request", unknown_then_bad)
+
+    assert app_mod.vt_scan(b"img")[0] == "rejected"
+
+    def boom(*a, **k):
+        raise OSError("réseau")
+
+    monkeypatch.setattr(app_mod, "vt_request", boom)
+
+    assert app_mod.vt_scan(b"img")[0] == "error"
+
+
+def test_existing_database_gets_logo_columns(tmp_path, monkeypatch):
     import sqlite3
 
     con = sqlite3.connect(tmp_path / "ctf.sqlite3")
@@ -555,4 +710,4 @@ def test_existing_database_gets_logo_column(tmp_path, monkeypatch):
 
     sys.path.remove(ROOT)
 
-    assert [t["logo"] for t in mod.all_teams()] == [mod.DEFAULT_LOGO]
+    assert [t["logo_url"] for t in mod.all_teams()] == [""]

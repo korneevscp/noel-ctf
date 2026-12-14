@@ -1,0 +1,3 @@
+{% macro logo(url) -%}
+{% if url %}<img class="logo" src="{{ url }}" alt="" width="24" height="24" loading="lazy">{% else %}<span class="logo">{{ default_logo }}</span>{% endif %}
+{%- endmacro %}

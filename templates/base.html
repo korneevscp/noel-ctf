@@ -19,7 +19,7 @@
     <a href="{{ url_for('index') }}">Épreuves</a>
     <a href="{{ url_for('scoreboard') }}">Classement</a>
     {% if team %}
-      <span class="who" data-team="{{ team }}">{{ team_logo(team) }} {{ team }}</span>
+      {% from "_logo.html" import logo with context %}<span class="who" data-team="{{ team }}">{{ logo(team_logo_url(team)) }} {{ team }}</span>
     {% else %}
       <a href="{{ url_for('team_page') }}" class="cta">Rejoindre</a>
     {% endif %}
